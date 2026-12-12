@@ -2299,3 +2299,21 @@ Paso a nivel adelante	Passage à niveau devant
 Reductor de velocidad adelante	Ralentisseur devant
 Peaje adelante	Péage devant
 Túnel adelante	Tunnel devant
+# 2.49
+Calles que cruzan	Rues transversales
+Globos con el nombre de las calles que vas a cruzar, como en Google Maps. Salen del archivo .map o, sin él, de OpenStreetMap por internet	Étiquettes avec le nom des rues que vous allez croiser, comme dans Google Maps. Elles viennent du fichier .map ou, sans lui, d'OpenStreetMap par internet
+Usar el mapa de internet si hay conexión	Utiliser la carte internet si connecté
+El archivo .map queda de respaldo para cuando no hay internet. Apagado: dentro del área del archivo se usa siempre el archivo	Le fichier .map sert de secours quand il n'y a pas d'internet. Désactivé : dans la zone du fichier, le fichier est toujours utilisé
+# 2.49 r2
+Alejar con la velocidad	Dézoomer avec la vitesse
+Automático: en mapas pequeños o en 3D se aleja poco y solo en carretera. Siempre: como antes. Nunca: el mapa queda cerca	Automatique : sur les petites cartes ou en 3D, dézoome peu et seulement sur route. Toujours : comme avant. Jamais : la carte reste proche
+Siempre	Toujours
+Nunca	Jamais
+Música de la pantalla	Musique de l'écran
+# 2.49 r3
+Cómo suenan los pitidos	Son des bips
+Como la navegación: baja la música o la radio un momento y luego sigue. Si no oyes el pitido o la radio se calla, prueba la otra	Comme la navigation : baisse la musique ou la radio un instant puis reprend. Si vous n'entendez pas le bip ou si la radio se coupe, essayez l'autre option
+Como la navegación	Comme la navigation
+Como notificación (antes)	Comme une notification (avant)
+Probar el pitido	Tester le bip
+Suena como al pasarte del límite	Comme quand vous dépassez la limite

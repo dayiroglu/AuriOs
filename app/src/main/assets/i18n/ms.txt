@@ -2299,3 +2299,21 @@ Paso a nivel adelante	Lintasan kereta api di hadapan
 Reductor de velocidad adelante	Bonggol jalan di hadapan
 Peaje adelante	Tol di hadapan
 Túnel adelante	Terowong di hadapan
+# 2.49
+Calles que cruzan	Jalan bersilang
+Globos con el nombre de las calles que vas a cruzar, como en Google Maps. Salen del archivo .map o, sin él, de OpenStreetMap por internet	Label dengan nama jalan yang akan anda lintasi, seperti dalam Google Maps. Diambil daripada fail .map atau, tanpanya, daripada OpenStreetMap melalui internet
+Usar el mapa de internet si hay conexión	Guna peta internet jika bersambung
+El archivo .map queda de respaldo para cuando no hay internet. Apagado: dentro del área del archivo se usa siempre el archivo	Fail .map disimpan sebagai sandaran apabila tiada internet. Mati: di dalam kawasan fail, fail sentiasa digunakan
+# 2.49 r2
+Alejar con la velocidad	Zum keluar mengikut kelajuan
+Automático: en mapas pequeños o en 3D se aleja poco y solo en carretera. Siempre: como antes. Nunca: el mapa queda cerca	Automatik: pada peta kecil atau 3D, zum keluar sedikit dan hanya di lebuh raya. Sentiasa: seperti dahulu. Tidak sekali-kali: peta kekal dekat
+Siempre	Sentiasa
+Nunca	Tidak sekali-kali
+Música de la pantalla	Muzik skrin
+# 2.49 r3
+Cómo suenan los pitidos	Bunyi bip
+Como la navegación: baja la música o la radio un momento y luego sigue. Si no oyes el pitido o la radio se calla, prueba la otra	Seperti navigasi: memperlahankan muzik atau radio seketika kemudian bersambung. Jika anda tidak dengar bip atau radio senyap, cuba pilihan lain
+Como la navegación	Seperti navigasi
+Como notificación (antes)	Seperti pemberitahuan (dahulu)
+Probar el pitido	Uji bip
+Suena como al pasarte del límite	Berbunyi seperti apabila anda melebihi had

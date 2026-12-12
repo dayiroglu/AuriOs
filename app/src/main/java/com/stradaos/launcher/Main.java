@@ -511,6 +511,7 @@ public class Main extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        front = true;
         if (videoCard != null) videoCard.onResume();
         Obd.addListener(obdWatch);
         try { odoFromObd(); } catch (Throwable ignored) { }   // lo recorrido con el escáner mientras StradaOS estaba detrás
@@ -701,6 +702,7 @@ public class Main extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        front = false;
         if (videoCard != null) videoCard.onPause();
         Obd.removeListener(obdWatch);
         if (obdDlg != null) obdDlg.stopDiscovery();
@@ -733,6 +735,9 @@ public class Main extends Activity {
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         closeDrawer();
+        // 2.49 (#125): el botón Inicio de la pantalla (con StradaOS ya delante) vuelve al tablero: cierra Ajustes y paneles
+        if (i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)
+                && !i.getBooleanExtra("vehiculo", false) && !i.getBooleanExtra("celular", false) && i.getStringExtra("prueba") == null) goDashboard();
         if (i != null && i.getBooleanExtra("vehiculo", false)) h.post(new Runnable() { public void run() { openVehiclePanel(); } });
         if (i != null && i.getBooleanExtra("celular", false)) h.post(new Runnable() { public void run() { openPhonePanel(); } });
         testHook(i);
@@ -1137,13 +1142,41 @@ public class Main extends Activity {
                 else if (v.startsWith("mapa-3d:")) {
                     boolean on = v.endsWith("1");
                     prefs.edit().putBoolean("map_tilt", on).apply(); LiveMapView.tilt3d = on;
-                    if (liveMap != null) liveMap.invalidate();
+                    if (liveMap != null) { liveMap.refreshAutoZoom(); liveMap.invalidate(); }
+                }
+                // 2.49: «pitido:0|1» (como la navegación / como notificación) y suena uno
+                else if (v.startsWith("pitido:")) {
+                    prefs.edit().putInt("beep_route", v.endsWith("1") ? 1 : 0).apply();
+                    Beep.play(Main.this, Beep.TWO, 260);
+                }
+                // 2.49: «zoom-velocidad:0|1|2» (automático, siempre, nunca)
+                else if (v.startsWith("zoom-velocidad:")) {
+                    int z = 0;
+                    try { z = Integer.parseInt(v.substring(15).trim()); } catch (Throwable ignored) { }
+                    prefs.edit().putInt("map_speed_zoom", z).apply(); LiveMapView.speedZoom = z;
+                    if (liveMap != null) liveMap.refreshAutoZoom();
                 }
                 else if (v.startsWith("calle:")) {
                     boolean on = v.endsWith("1");
                     prefs.edit().putBoolean("map_road_name", on).apply(); LiveMapView.roadLabel = on;
                     if (!on) RoadName.clear();
                     if (liveMap != null) liveMap.invalidate();
+                }
+                // 2.49: «cruces:1|0» (calles que cruzan), «cruces-demo:1|0» (dos globitos fijos), «mapa-respaldo:1|0» (interruptor del .map)
+                else if (v.startsWith("cruces:")) {
+                    boolean on = v.endsWith("1");
+                    prefs.edit().putBoolean("map_cross_names", on).apply(); LiveMapView.crossLabels = on;
+                    if (!on) CrossNames.clear();
+                    if (liveMap != null) liveMap.invalidate();
+                }
+                else if (v.startsWith("cruces-demo:")) {
+                    CrossNames.demo(v.endsWith("1"), wLat, wLon, LiveMapView.headingUp ? 90f : 0f);
+                    if (liveMap != null) liveMap.invalidate();
+                }
+                else if (v.startsWith("mapa-respaldo:")) {
+                    boolean on = v.endsWith("1");
+                    prefs.edit().putBoolean("map_file_backup", on).apply(); LiveMapView.fileBackup = on;
+                    LiveMapView.redrawAll();
                 }
                 else if (v.startsWith("calle-demo:")) {
                     String nm = v.substring(11).replace('_', ' ');   // «_» = espacio (adb corta en los espacios)
@@ -1300,6 +1333,20 @@ public class Main extends Activity {
                 Guard.log("Prueba «" + v + "» falló: " + e);
             }
         }}, 1500);
+    }
+
+    /** 2.49 (#125): vuelve al tablero desde lo que esté abierto encima (Ajustes, paneles, cajón, video grande, Explorar). */
+    private void goDashboard() {
+        try {
+            if (welcome != null) return;   // la bienvenida termina sola
+            if (mirageWallOpen()) closeMirageWall();
+            if (videoBig != null && videoCard != null) videoMode(videoCard, 0);
+            if (liveMap != null && liveMap.isExploring()) liveMap.follow();
+            if (vpanel != null && vpanel.isOpen()) vpanel.close();
+            if (ppanel != null && ppanel.isOpen()) ppanel.close();
+            if (settingsView != null) closeSettings();
+            closeDrawer();
+        } catch (Throwable e) { android.util.Log.w("StradaOS", "Inicio: " + e); }
     }
 
     @Override
@@ -3832,6 +3879,8 @@ public class Main extends Activity {
         liveMap.setPosition(l.getLatitude(), l.getLongitude(), l.hasBearing() && kmh > 4 ? l.getBearing() : Float.NaN, kmh);
         // 2.43 (#85): nombre de la calle debajo de la flecha (del archivo .map o por internet, con calma)
         if (LiveMapView.roadLabel && !roadDemo) RoadName.update(this, l.getLatitude(), l.getLongitude(), l.hasBearing() && kmh > 4 ? l.getBearing() : Float.NaN);
+        // 2.49: calles que cruzan (globitos como en Google Maps)
+        CrossNames.update(l.getLatitude(), l.getLongitude(), l.hasBearing() && kmh > 4 ? l.getBearing() : Float.NaN, kmh);
         liveMap.setVisibility(View.VISIBLE);
         updateMapTag();
     }
@@ -10717,11 +10766,7 @@ public class Main extends Activity {
         long now = SystemClock.elapsedRealtime();
         if ((!speedWarnOn || now - speedWarnBeepAt > 15000) && prefs.getBoolean("speed_warn_sound", true)) {
             speedWarnBeepAt = now;
-            try {
-                final android.media.ToneGenerator tg = new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80);
-                tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 260);
-                h.postDelayed(new Runnable() { public void run() { try { tg.release(); } catch (Throwable ignored) { } } }, 420);
-            } catch (Throwable ignored) { }
+            Beep.play(this, Beep.TWO, 260);   // 2.49 (#129): con el audio pedido, ver Beep
         }
         if (!speedWarnOn) speedWarnBeepAt = now;
         speedWarnOn = true;
@@ -10757,19 +10802,15 @@ public class Main extends Activity {
         long now = SystemClock.elapsedRealtime();
         if (over && snd > 0) {
             int margin = prefs.getInt("road_limit_margin", 5);
-            if (!limitOver && now - limitBeepAt > 8000) { limitBeepAt = now; limitTone(android.media.ToneGenerator.TONE_PROP_BEEP, 220); }
-            else if (snd == 2 && v >= lim + margin && now - limitBeepAt > 5000) { limitBeepAt = now; limitTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 280); }
+            if (!limitOver && now - limitBeepAt > 8000) { limitBeepAt = now; limitTone(Beep.ONE, 220); }
+            else if (snd == 2 && v >= lim + margin && now - limitBeepAt > 5000) { limitBeepAt = now; limitTone(Beep.TWO, 280); }
         }
         if (over != limitOver) { limitOver = over; paintLimitSign(); }
         if (RoadInfo.alert != null || (roadAlertTv != null && roadAlertTv.getVisibility() == View.VISIBLE)) paintRoadAlert();
     }
 
-    private void limitTone(int tone, int ms) {
-        try {
-            final android.media.ToneGenerator tg = new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80);
-            tg.startTone(tone, ms);
-            h.postDelayed(new Runnable() { public void run() { try { tg.release(); } catch (Throwable ignored) { } } }, ms + 160);
-        } catch (Throwable ignored) { }
+    private void limitTone(int kind, int ms) {
+        Beep.play(this, kind, ms);   // 2.49 (#129, Critical-Signal): ver Beep
     }
 
     /** La señal redonda del límite sobre el mapa (con y sin ruta). */
@@ -10871,6 +10912,9 @@ public class Main extends Activity {
                 if (mediaWatcher != null && "ms".equals(curOrigin)) {
                     try { done = mediaWatcher.command(which); } catch (Throwable ignored) { }
                 }
+                // 2.49 r3 (#127): música USB de las FYT (com.syu.music): sus propios comandos
+                if (!done && "unit".equals(curOrigin) && NowPlaying.fytMusicAt > 0
+                        && SystemClock.elapsedRealtime() - NowPlaying.fytMusicAt < 60000) done = fytMusicCommand(which);
                 if (!done && which == 0) done = startMusicApp();
                 if (!done && !sendBtCommand(code)) sendMediaKey(code);
                 h.postDelayed(new Runnable() { public void run() { updatePlayIcon(); } }, 600);
@@ -10923,6 +10967,18 @@ public class Main extends Activity {
         }
     }
 
+    /** 2.49 r3: anterior/siguiente/play-pausa a la música de fábrica de las FYT (servicio com.syu.music.MService). */
+    private boolean fytMusicCommand(int which) {
+        try {
+            Intent i = new Intent(which > 0 ? "com.syu.music.next" : which < 0 ? "com.syu.music.prev" : "com.syu.music.playpause");
+            i.setClassName("com.syu.music", "com.syu.music.MService");
+            return startService(i) != null;
+        } catch (Throwable e) {
+            Guard.log("FYT música, botón: " + e);
+            return false;
+        }
+    }
+
     /** Si suena Bluetooth, controla directamente la app Bluetooth de fábrica (com.clw.btmusic). */
     private boolean sendBtCommand(int code) {
         if (!"Bluetooth".equals(curSource)) return false;
@@ -10932,6 +10988,8 @@ public class Main extends Activity {
         }
         // 2.47: pantallas TW / Topway (com.tw.bt): por el servicio de comandos del equipo
         if (Tw.present && Tw.command(this, code == KeyEvent.KEYCODE_MEDIA_NEXT ? 1 : code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? -1 : 0)) return true;
+        // 2.49 (#128, #127): pantallas FYT (com.syu.bt): por el módulo Bluetooth de com.syu.ms
+        if (FytBt.present && FytBt.command(code == KeyEvent.KEYCODE_MEDIA_NEXT ? 1 : code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? -1 : 0)) return true;
         if (!clwBt) return false; // sin la app de Clinkway (issue #30)
         String a = code == KeyEvent.KEYCODE_MEDIA_NEXT ? "com.clw.btmusic.next"
                 : code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? "com.clw.btmusic.previous" : "com.clw.btmusic.togglepause";
@@ -11281,6 +11339,8 @@ public class Main extends Activity {
                     + "\nSesiones multimedia: " + MediaWatcher.report())
                 + "\n\n" + Hcn.report()
                 + "\n" + Tw.report()
+                + "\n" + FytBt.report()
+                + (Fyt.detect(this) ? "\nMúsica USB FYT (com.syu.music): " + NowPlaying.fytMusicGot + " avisos" + (NowPlaying.fytMusicAt > 0 ? ", el último hace " + ((SystemClock.elapsedRealtime() - NowPlaying.fytMusicAt) / 1000) + " s: " + NowPlaying.fytMusicLast : "") : "")
                 + "\nBluetooth del sistema (AVRCP): " + (NowPlaying.avrcpAt == 0 ? "ningún aviso"
                     : NowPlaying.avrcpCount + " avisos, el último hace " + ((SystemClock.elapsedRealtime() - NowPlaying.avrcpAt) / 1000)
                     + " s: " + NowPlaying.avrcpLast)
@@ -13964,12 +14024,25 @@ public class Main extends Activity {
         segmented(mo, "Vista del mapa", "3D: el mapa se inclina y ves más camino por delante (mejor con «Según tu dirección»). Si la pantalla va lenta, vuelve a 2D",
             new String[]{"2D", "3D"}, prefs.getBoolean("map_tilt", false) ? 1 : 0, new IntCb() { public void on(int i) {
                 prefs.edit().putBoolean("map_tilt", i == 1).apply(); LiveMapView.tilt3d = i == 1;
-                if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
+                if (liveMap != null) { liveMap.refreshAutoZoom(); liveMap.invalidate(); } showSettings(settingsCat);
+            }});
+        // 2.49: el zoom automático por velocidad alejaba demasiado en recuadros pequeños (Picanto)
+        segmented(mo, "Alejar con la velocidad", "Automático: en mapas pequeños o en 3D se aleja poco y solo en carretera. Siempre: como antes. Nunca: el mapa queda cerca",
+            new String[]{"Automático", "Siempre", "Nunca"}, prefs.getInt("map_speed_zoom", 0), new IntCb() { public void on(int i) {
+                prefs.edit().putInt("map_speed_zoom", i).apply(); LiveMapView.speedZoom = i;
+                if (liveMap != null) liveMap.refreshAutoZoom(); showSettings(settingsCat);
             }});
         toggle(mo, "Nombre de la calle", "Debajo del carro, como en Waze. Con el mapa sin conexión sale del archivo .map; si no, se pregunta por internet",
             prefs.getBoolean("map_road_name", true), new IntCb() { public void on(int i) {
                 prefs.edit().putBoolean("map_road_name", i == 1).apply(); LiveMapView.roadLabel = i == 1;
                 if (i == 0) RoadName.clear();
+                if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
+            }});
+        // 2.49: globitos con las calles que vas a cruzar
+        toggle(mo, "Calles que cruzan", "Globos con el nombre de las calles que vas a cruzar, como en Google Maps. Salen del archivo .map o, sin él, de OpenStreetMap por internet",
+            prefs.getBoolean("map_cross_names", true), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("map_cross_names", i == 1).apply(); LiveMapView.crossLabels = i == 1;
+                if (i == 0) CrossNames.clear();
                 if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
             }});
         // #68: «Abajo» deja ver más camino por delante al navegar con el mapa según la dirección (Centro = como siempre)
@@ -14047,6 +14120,12 @@ public class Main extends Activity {
         if (mf.length() > 0) {
             row(off, LiveMapView.fileMap != null ? LiveMapView.fileMap.describe() : I18n.t("No se pudo abrir: " + LiveMapView.fileErr),
                 "Toca para dejar de usarlo o borrarlo", null, new Runnable() { public void run() { mapFileOptions(); } });
+            // 2.49: con internet, el mapa de internet; el archivo solo sin conexión
+            toggle(off, "Usar el mapa de internet si hay conexión", "El archivo .map queda de respaldo para cuando no hay internet. Apagado: dentro del área del archivo se usa siempre el archivo",
+                prefs.getBoolean("map_file_backup", false), new IntCb() { public void on(int i) {
+                    prefs.edit().putBoolean("map_file_backup", i == 1).apply(); LiveMapView.fileBackup = i == 1;
+                    LiveMapView.redrawAll(); showSettings(settingsCat);
+                }});
         }
         row(off, "Descargar un mapa", "Elige tu país: se descarga gratis de OpenStreetMap (mapsforge) y se usa sin internet", null,
             new Runnable() { public void run() {
@@ -14120,6 +14199,12 @@ public class Main extends Activity {
                 }});
         }
         if (limOn || alOn) {
+            // 2.49 (#129, Critical-Signal): por dónde suenan los pitidos, y un botón para probarlo
+            choice(v, "Cómo suenan los pitidos", "Como la navegación: baja la música o la radio un momento y luego sigue. Si no oyes el pitido o la radio se calla, prueba la otra",
+                new String[]{"Como la navegación", "Como notificación (antes)"}, prefs.getInt("beep_route", 0), new IntCb() { public void on(int i) {
+                    prefs.edit().putInt("beep_route", i).apply(); Beep.play(Main.this, Beep.TWO, 260); showSettings(settingsCat);
+                }});
+            row(v, "Probar el pitido", "Suena como al pasarte del límite", null, new Runnable() { public void run() { Beep.play(Main.this, Beep.TWO, 260); } });
             int n = RoadInfo.cachedTiles(this);
             if (n > 0) row(v, "Vías guardadas", "Para usarlas sin internet. Toca para borrarlas", n == 1 ? I18n.t("1 zona") : I18n.t("{} zonas").replace("{}", String.valueOf(n)),
                 new Runnable() { public void run() {
@@ -16817,6 +16902,9 @@ public class Main extends Activity {
     private PhonePanel ppanel;
     /** StradaOS está a la vista (entre onResume y onPause). */
     private boolean resumed;
+    /** 2.49: ¿StradaOS está delante? (para FytMusicService). */
+    static volatile boolean front;
+    static boolean isFront() { return front; }
     /** Un celular se conectó con StradaOS detrás: el panel se abre al volver al frente. */
     private boolean pendingPhoneOpen;
     private PhonePanel.Handle phandle;
