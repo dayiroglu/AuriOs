@@ -1322,7 +1322,7 @@ Este equipo no tiene Bluetooth	Ennek az eszköznek nincs Bluetooth-a
 No se pudo conectar	Nem sikerült csatlakozni
 Motor sobrecalentado: {}	A motor túlmelegedett: {}
 Refrigerante alto: {}	Magas hűtőfolyadék-hőmérséklet: {}
-El refrigerante sube rápido: {} °C	A hűtőfolyadék gyorsan melegszik: {} °C
+El refrigerante sube rápido: {}	A hűtőfolyadék gyorsan melegszik: {}
 Voltaje alto: {}	Magas feszültség: {}
 Voltaje bajo: {}	Alacsony feszültség: {}
 RPM muy altas: {}	Nagyon magas fordulatszám: {}
@@ -2302,3 +2302,90 @@ Como la navegación	Mint a navigáció
 Como notificación (antes)	Mint egy értesítés (korábbi)
 Probar el pitido	Sípolás kipróbálása
 Suena como al pasarte del límite	Úgy szól, mint amikor túlléped a határt
+Estilo del mapa de día	Nappali térképstílus
+Cuando el mapa está claro. Limpio: casi sin colores. Contraste: calles y nombres más marcados	Ha a térkép világos. Letisztult: szinte színek nélkül. Kontraszt: hangsúlyosabb utcák és nevek
+Estilo del mapa de noche	Éjszakai térképstílus
+Cuando el mapa está oscuro. Medianoche: casi negro, sin brillos. Contraste: calles y nombres más marcados	Ha a térkép sötét. Éjfél: majdnem fekete, csillogás nélkül. Kontraszt: hangsúlyosabb utcák és nevek
+Limpio	Letisztult
+Medianoche	Éjfél
+Contraste	Kontraszt
+Quitar la alerta	Figyelmeztetés elrejtése
+Se quita sola (y deja de pitar) tras este tiempo por encima; vuelve si bajas y la pasas otra vez	Ennyi idő után magától eltűnik (és nem sípol tovább); visszajön, ha lassítasz, majd újra túllépi
+No, mientras sigas por encima	Nem, amíg fölötte vagy
+A los 30 s	30 mp után
+Al minuto	1 perc után
+Cobalto con tu color de acento	Cobalto a kiemelőszíneddel
+El brillo, el vidrio de las tarjetas y la barra toman este color en vez del azul	A ragyogás, a kártyák üvege és a sáv ezt a színt veszi fel a kék helyett
+Sonido del saludo	Köszöntés hangja
+Si el saludo no suena, prueba «Como la navegación» y toca «Ver la bienvenida»	Ha a köszöntés nem szól, próbáld a „Mint a navigáció” beállítást, és koppints a „Üdvözlés megtekintése” sorra
+Última vez: {}	Legutóbb: {}
+empezó	elindult
+terminó	befejeződött
+error del motor de voz	beszédmotor-hiba
+enviada al motor de voz, sin respuesta	elküldve a beszédmotornak, nincs válasz
+Como la música	Mint a zene
+Bluetooth con la misma canción de otra fuente: {}	Bluetooth ugyanazzal a dallal, mint egy másik forrás: {}
+Nombres siempre al derecho	Nevek mindig egyenesen
+Calles, barrios y lugares se leen derechos al girar o inclinar el mapa. Si la pantalla va lenta, apágalo	Az utcák, negyedek és helyek nevei egyenesen maradnak, ha a térkép forog vagy dől. Ha a kijelző lelassul, kapcsold ki
+Nombres al derecho: {} ms por cuadro	Egyenes nevek: {} ms képkockánként
+# 2.51: probar un tema de pago con un anuncio en el celular
+Puedes probar un tema con el carro detenido.	Témát akkor próbálhatsz ki, amikor az autó áll.
+Probar {}	{} kipróbálása
+Ya probaste {} hoy en esta pantalla. Puedes probar cada tema 1 vez al día.	A(z) {} témát ma már kipróbáltad ezen a kijelzőn. Minden téma naponta 1 alkalommal próbálható ki.
+Mira un anuncio corto en tu celular y prueba {} gratis durante {1} minutos en esta pantalla. Así apoyas a StradaOS sin pagar.	Nézz meg egy rövid hirdetést a telefonodon, és próbáld ki ingyen a(z) {} témát {1} percig ezen a kijelzőn. Így fizetés nélkül támogatod a StradaOS-t.
+Solo hay anuncio cuando tú lo pides: StradaOS nunca muestra anuncios en la pantalla principal.	Hirdetés csak akkor van, ha te kéred: a StradaOS soha nem jelenít meg hirdetést a kezdőképernyőn.
+El anuncio lo pone Google en tu celular. StradaOS no recibe tus datos.	A hirdetést a Google jeleníti meg a telefonodon. A StradaOS nem kapja meg az adataidat.
+Puedes probar cada tema 1 vez al día. Los minutos solo cuentan con la pantalla encendida.	Minden téma naponta 1 alkalommal próbálható ki. A percek csak bekapcsolt kijelzőnél számítanak.
+Ver el anuncio en el celular	Hirdetés megnézése a telefonon
+1. Escanea el código con la cámara de tu celular.	1. Olvasd be a kódot a telefonod kamerájával.
+2. Mira el anuncio en la página que se abre.	2. Nézd meg a hirdetést a megnyíló oldalon.
+3. {} se activa solo en esta pantalla si tiene internet. Si no tiene, toca «Escribir el código».	3. A(z) {} magától bekapcsol ezen a kijelzőn, ha van internet. Ha nincs, koppints a „Kód beírása” gombra.
+Esperando el anuncio…	Várakozás a hirdetésre…
+Escribir el código	Kód beírása
+Esta pantalla no tiene internet: cuando el celular te dé el código, toca «Escribir el código».	Ezen a kijelzőn nincs internet: amikor a telefon megadja a kódot, koppints a „Kód beírása” gombra.
+Es el código de 8 letras y números que te muestra el celular después del anuncio.	Ez a 8 betűből és számból álló kód, amelyet a telefon a hirdetés után mutat.
+Escribe el código de la prueba	Add meg a próbakódot
+No se pudo activar	Nem sikerült aktiválni
+El código venció. Vuelve a tocar «Probar» para pedir uno nuevo.	A kód lejárt. Koppints újra a „Kipróbálás” gombra egy újért.
+Ese código no es el de esta prueba. Revisa que esté bien escrito y que sea el del último código QR.	Ez a kód nem ehhez a próbához tartozik. Ellenőrizd, hogy jól írtad-e be, és hogy a legutóbbi QR-kódból származik-e.
+Ver el código QR	QR-kód megjelenítése
+¡Listo! Prueba de {} por {1} minutos.	Kész! A(z) {} {1} percig kipróbálható.
+Quedan 2 minutos de la prueba de {}.	Még 2 perc van a(z) {} próbából.
+La prueba de {} terminó. El tema cambia cuando el carro se detenga.	A(z) {} próbája véget ért. A téma akkor vált, amikor az autó megáll.
+Terminó la prueba de {}	A(z) {} próbája véget ért
+Gracias por probarlo. Si te gustó, puedes tenerlo para siempre en esta pantalla.	Köszönjük, hogy kipróbáltad. Ha tetszett, örökre megtarthatod ezen a kijelzőn.
+Prueba · {} min	Próba · {} perc
+Probar {} min gratis	{} perc ingyenes próba
+Quedan {} min de prueba · Comprar	Még {} perc próba · Vásárlás
+Prueba: el código no coincide	Teszt: a kód nem egyezik
+Ver el anuncio en esta pantalla	Hirdetés megnézése ezen a kijelzőn
+No se pudo abrir el navegador de esta pantalla.	Nem sikerült megnyitni a kijelző böngészőjét.
+Consumo instantáneo	Pillanatnyi fogyasztás
+Consumo promedio	Átlagfogyasztás
+Nivel de combustible	Üzemanyagszint
+Encendida	Bekapcsolva
+Datos del motor en la barra	Motoradatok a sávban
+Datos del motor arriba	Motoradatok felül
+Datos del motor ocultos	Motoradatok elrejtve
+En pantalla	A képernyőn
+Hasta 4 datos del motor en vivo arriba, en cualquier tema	Legfeljebb 4 élő motoradat felül, bármelyik témában
+Para los datos del escáner, los gráficos y las alertas	A szkenner adataihoz, a grafikonokhoz és a riasztásokhoz
+Automáticas	Automatikus
+Automáticas: como el resto de StradaOS	Automatikus: mint a StradaOS többi részén
+Métricas	Metrikus
+EE. UU.	USA
+Reino Unido	Egyesült Királyság
+Esperando datos del escáner	Várakozás a szkenner adataira
+En la barra de arriba de cualquier tema. Tócalos para abrir el panel del vehículo	Bármelyik téma felső sávjában. Koppints rájuk a járműpanel megnyitásához
+Botón en la barra	Gomb a sávban
+Al lado del Wi-Fi: tócalo para mostrar u ocultar los datos; sostenlo para venir aquí	A Wi-Fi mellett: koppints az adatok megjelenítéséhez vagy elrejtéséhez; tartsd lenyomva, hogy ide juss
+Datos (hasta 4)	Adatok (legfeljebb 4)
+Lugar {}	Hely: {}
+Ya hay {}: quita uno para elegir este	Már {} van kiválasztva: vegyél ki egyet, hogy ezt választhasd
+Se muestran en el orden en que los eliges. Si en tu pantalla no caben todos juntos, se turnan cada pocos segundos	A kiválasztás sorrendjében jelennek meg. Ha nem férnek el egyszerre a képernyőn, néhány másodpercenként váltakoznak
+Reiniciar el consumo promedio	Átlagfogyasztás nullázása
+También vuelve a cero solo al encender el auto si estuvo apagado más de 30 minutos	Magától is nulláról indul, ha az autó több mint 30 percig állt
+Consumo promedio en cero	Átlagfogyasztás nullázva
+Reiniciar el escáner al conectar	Szkenner újraindítása csatlakozáskor
+Tu escáner se desconectaba al reiniciarlo: StradaOS se conecta sin reiniciarlo. Actívalo para volver a probar	A szkenner újraindításkor bontotta a kapcsolatot: a StradaOS újraindítás nélkül csatlakozik. Kapcsold be az újrapróbáláshoz
+Lo normal. Apágalo si tu escáner se conecta y se desconecta sin parar	Alapbeállítás. Kapcsold ki, ha a szkenner folyton csatlakozik és lecsatlakozik

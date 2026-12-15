@@ -75,6 +75,7 @@ public class Main extends Activity {
     static boolean LIGHT;
     /** #86: modo del mapa (Ajustes → Mapa y clima → «Modo del mapa»); de fábrica igual que la interfaz. */
     static boolean MAP_LIGHT;
+    static int MAP_STYLE;   // 2.50 (#100): estilo del mapa que se ve ahora (MapStyle), el de día o el de noche
     static int RED_DARK = 0xFF2A1416;
 
     static final String PKG_HUR = "com.andrerinas.headunitrevived";
@@ -183,6 +184,8 @@ public class Main extends Activity {
     private long btPosMs = -1, btPosAt;
     private boolean posKnown;
     private String curOrigin;
+    private long otherAt;
+    static int btSameSkips;   // Diagnóstico del reproductor   // 2.50 (#103): última pista aceptada de una fuente que no es Bluetooth
     private BtBridge bt;
     private View gpsDot;
     private ImageView playIc;
@@ -205,6 +208,8 @@ public class Main extends Activity {
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
         I18n.init(this, prefs);
         Mirage.init(this, prefs);
+        Trial.refresh(this, false);              // 2.51: interruptor de la prueba de temas (prueba.json)
+        if (Trial.theme(this) != null) h.postDelayed(trialTick, 15000);
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -510,6 +515,8 @@ public class Main extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (Trial.theme(this) != null) { h.removeCallbacks(trialTick); h.post(trialTick); }   // 2.51
+        trialPollNow();   // 2.51: volvió del navegador o del celular con la prueba pedida
         resumed = true;
         front = true;
         if (videoCard != null) videoCard.onResume();
@@ -736,6 +743,8 @@ public class Main extends Activity {
         super.onNewIntent(i);
         closeDrawer();
         // 2.49 (#125): el botón Inicio de la pantalla (con StradaOS ya delante) vuelve al tablero: cierra Ajustes y paneles
+        // 2.51: «Volver a StradaOS» de la página de la prueba (stradaos://probar): no cierra nada, solo pregunta el código
+        if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null && "stradaos".equals(i.getData().getScheme())) { trialPollNow(); return; }
         if (i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)
                 && !i.getBooleanExtra("vehiculo", false) && !i.getBooleanExtra("celular", false) && i.getStringExtra("prueba") == null) goDashboard();
         if (i != null && i.getBooleanExtra("vehiculo", false)) h.post(new Runnable() { public void run() { openVehiclePanel(); } });
@@ -835,6 +844,10 @@ public class Main extends Activity {
                 else if (v.startsWith("explorar:")) { if (liveMap != null) { if (v.endsWith("1")) liveMap.explore(); else liveMap.follow(); } }
                 else if (v.startsWith("explorar-zoom:")) { if (liveMap != null) { int d = Integer.parseInt(v.substring(14)); for (int k = 0; k < Math.abs(d); k++) liveMap.zoomBy(d > 0 ? 1 : -1); } }
                 else if ("obd-panel".equals(v)) openVehiclePanel();
+                // 2.52 (#105): datos del motor en la barra de arriba («obd-barra:1» / «obd-barra:0»), el botón y el promedio
+                else if (v.startsWith("obd-barra:")) { prefs.edit().putBoolean("obd_bar", v.endsWith("1")).apply(); obdBarChanged(); }
+                else if ("obd-barra-boton".equals(v)) toggleObdBar();
+                else if ("obd-viaje-cero".equals(v)) Obd.tripReset(Main.this);
                 // 2.44: pantalla del celular (StradaOS Link)
                 else if ("celular-panel".equals(v)) openPhonePanel();
                 else if ("celular-cerrar".equals(v)) { if (ppanel != null) ppanel.closeNow(); }
@@ -971,6 +984,25 @@ public class Main extends Activity {
                 }
                 else if (v.startsWith("lic-prueba:")) prefs.edit().putBoolean("lic_test", v.endsWith("1")).apply();
                 else if (v.startsWith("desbloquear:")) unlockDialog(v.substring(12));
+                // 2.51: probar un tema de pago 30 min con un anuncio en el celular
+                else if ("probar-on".equals(v) || "probar-off".equals(v)) {
+                    boolean on = "probar-on".equals(v);
+                    SharedPreferences.Editor e = prefs.edit().putBoolean("try_force", on).putBoolean("lic_test", on).remove("try_skip_intro");
+                    for (String t : Prem.IDS) e.remove("try_day_" + t);
+                    e.apply();
+                    if (!on && Trial.theme(Main.this) != null) trialFinish(Trial.theme(Main.this));
+                }
+                else if (v.startsWith("probar:")) trialAsk(v.substring(7));
+                else if (v.startsWith("probar-previa:")) trialIntro(v.substring(14));
+                else if (v.startsWith("probar-qr:")) trialQr(v.substring(10));
+                else if (v.startsWith("probar-codigo:")) trialCodeDialog(v.substring(14));
+                else if (v.startsWith("probar-activar:")) {
+                    String t = v.substring(15), n = Trial.newRequest(Main.this, t);
+                    if (Trial.matches(Main.this, t, Trial.code(Main.this, t, n))) trialStart(t); else toast("Prueba: el código no coincide");
+                }
+                else if (v.startsWith("probar-hoy:")) { prefs.edit().putLong("try_day_" + v.substring(11), System.currentTimeMillis()).apply(); trialAsk(v.substring(11)); }
+                else if ("probar-aviso".equals(v)) { Trial.setLeft(Main.this, Trial.WARN_MS - 1000); h.removeCallbacks(trialTick); h.post(trialTick); }
+                else if ("probar-fin".equals(v)) { Trial.setLeft(Main.this, 0); trialOverAt = 1; h.removeCallbacks(trialTick); h.post(trialTick); }
                 else if ("play-restaurar".equals(v)) playRestore();
                 else if (v.startsWith("play-comprado:")) playBought(v.substring(14));
                 else if (v.startsWith("play-error:")) playError(Integer.parseInt(v.substring(11)));
@@ -1124,6 +1156,14 @@ public class Main extends Activity {
                 }
                 else if ("ocultar-limpiar".equals(v)) { prefs.edit().remove("hidden_apps").apply(); closeDrawer(); }
                 else if ("navegar-aqui".equals(v)) askNavHere(4.6097, -74.0817);   // 2.37: ventana del toque largo (PR #69)
+                else if (v.startsWith("estilo-mapa:")) {   // 2.50 (#100): estilo-mapa:DÍA:NOCHE (0 Clásico, 1 Limpio, 2 Medianoche, 3 Contraste)
+                    String[] stA = v.substring(12).split(":");
+                    SharedPreferences.Editor stEd = prefs.edit();
+                    try { stEd.putInt("map_style_day", Integer.parseInt(stA[0])); } catch (Throwable ignored) { }
+                    try { if (stA.length > 1) stEd.putInt("map_style_night", Integer.parseInt(stA[1])); } catch (Throwable ignored) { }
+                    stEd.apply();
+                    applyThemeNow(); applyAccent(); rebuild();
+                }
                 else if (v.startsWith("carro:")) {   // carro:abajo | carro:centro (#68)
                     boolean low = "abajo".equals(v.substring(6));
                     prefs.edit().putInt("map_car_pos", low ? 1 : 0).apply(); LiveMapView.carLow = low;
@@ -1170,8 +1210,35 @@ public class Main extends Activity {
                     if (liveMap != null) liveMap.invalidate();
                 }
                 else if (v.startsWith("cruces-demo:")) {
-                    CrossNames.demo(v.endsWith("1"), wLat, wLon, LiveMapView.headingUp ? 90f : 0f);
+                    // «cruces-demo:1» dos globitos; 2.50 r3: «cruces-demo:2» varios juntos (unos tienen que irse al otro lado
+                    // de su calle o encima de la píldora: así se ve que el texto va siempre dentro de su globito)
+                    float dbr = LiveMapView.headingUp ? (Float.isNaN(testBr) ? 90f : testBr) : 0f;
+                    if (v.endsWith("2")) CrossNames.demoCrowded(wLat, wLon, dbr);
+                    else CrossNames.demo(v.endsWith("1"), wLat, wLon, dbr);
                     if (liveMap != null) liveMap.invalidate();
+                }
+                else if (v.startsWith("pos:")) {
+                    // 2.50 r3: «pos:LAT,LON,RUMBO,KMH» = cuatro lecturas del GPS en ese punto (con rumbo y velocidad), para las
+                    // capturas del mapa en cada tema con el nombre de la calle y las calles que cruzan del .map
+                    String[] pa = v.substring(4).split(",");
+                    final double pLa = Double.parseDouble(pa[0]), pLo = Double.parseDouble(pa[1]);
+                    final float pBr = pa.length > 2 ? Float.parseFloat(pa[2]) : 0f, pKmh = pa.length > 3 ? Float.parseFloat(pa[3]) : 30f;
+                    testBr = pBr;
+                    for (int k = 0; k < 4; k++) h.postDelayed(new Runnable() { public void run() {
+                        Location l = new Location(LocationManager.GPS_PROVIDER);
+                        l.setLatitude(pLa); l.setLongitude(pLo); l.setBearing(pBr); l.setSpeed(pKmh / 3.6f); l.setTime(System.currentTimeMillis());
+                        feedMap(l);
+                    }}, k * 700L);
+                }
+                else if (v.startsWith("cobalto-acento:")) {   // 2.50 (#130)
+                    prefs.edit().putBoolean("cobalto_accent", v.endsWith("1")).apply(); applyAccent(); rebuild();
+                }
+                else if (v.startsWith("voz-saludo:")) {   // 2.50 (#118): 0 como la música, 1 como la navegación
+                    prefs.edit().putInt("welcome_voice_route", v.endsWith("1") ? 1 : 0).apply();
+                }
+                else if (v.startsWith("nombres-derecho:")) {   // 2.50: PR #107 a prueba
+                    boolean on = v.endsWith("1");
+                    prefs.edit().putBoolean("map_upright_names", on).apply(); LiveMapView.setScreenLabels(on);
                 }
                 else if (v.startsWith("mapa-respaldo:")) {
                     boolean on = v.endsWith("1");
@@ -1229,7 +1296,8 @@ public class Main extends Activity {
                 else if (v.startsWith("vel-alerta:")) {
                     // «vel-alerta:100:110» = alerta a 100 km/h y velocidad simulada 110 (0 = quitar la simulación)
                     String[] a = v.substring(11).split(":");
-                    prefs.edit().putFloat("speed_warn_kmh", Float.parseFloat(a[0])).putBoolean("speed_warn_sound", false).apply();
+                    prefs.edit().putFloat("speed_warn_kmh", Float.parseFloat(a[0])).putBoolean("speed_warn_sound", false)
+                        .putInt("speed_warn_hide", a.length > 2 ? Integer.parseInt(a[2]) : 0).apply();   // 2.50: «vel-alerta:L:V:SEG»
                     float sim = a.length > 1 ? Float.parseFloat(a[1]) : 0;
                     speedSim = sim > 0 ? sim : Float.NaN;   // el GPS del emulador no la pisa mientras dure la prueba
                     showSpeed();
@@ -1639,6 +1707,9 @@ public class Main extends Activity {
         }
 
         carbMaintBox = null; carbRpm = null;
+        obdBar = null; obdBtnIc = null; obdHide.clear(); obdShortDate = false; obdParent = null; obdLeftViews = null; obdRightView = null;
+        builtObdOn = obdOn();
+        Units.load(prefs);
         cardsClock = false; cdMaintBox = null; cdPlayerOuter = null; cdPlayerTab = null; cdPosTv = null; cdDurTv = null;
         cdVolTv = null; cdCityTv = null; cdTopWxTv = null; cdWxIc = null; cdMapShadow = null;
         if (cdAnim != null) { cdAnim.cancel(); cdAnim = null; }
@@ -1648,7 +1719,7 @@ public class Main extends Activity {
         ckClock = false; ckGauge = null; ckLogo = null; ckRing = null; ckHoleMask = null; ckTap = null; ckDot = null;
         ckMapUi = null; ckMaintBox = null; ckWxIc = null; ckWxTv = null; ckCityTv = null;
         if (ckAnim != null) { ckAnim.cancel(); ckAnim = null; }
-        if (liveMap != null) liveMap.clearHoleFocus();
+        if (liveMap != null) { liveMap.clearHoleFocus(); liveMap.clearBottomBlock(); }
         if (premium) buildPremium();
         else {
             buildTop();
@@ -1876,6 +1947,7 @@ public class Main extends Activity {
             LinearLayout st = new LinearLayout(this);
             st.setGravity(Gravity.CENTER_VERTICAL);
             st.setPadding(0, 0, (int) (8 * s), 0);
+            addObdBtn(st);
             wifiIc = statusIcon(st, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(st, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -1891,7 +1963,11 @@ public class Main extends Activity {
         right.addView(greetTv);
         // sin la tarjeta del vehículo, la velocidad y el aceite ocupan la barra de arriba: el saludo se oculta
         if (!showCar || vertical) greetTv.setVisibility(View.GONE);
+        // 2.52: con los datos del motor arriba, el saludo (y su separador) les deja el espacio
+        if (greetTv.getVisibility() == View.VISIBLE) obdHide.add(greetTv);
+        if (sep.getVisibility() == View.VISIBLE) obdHide.add(sep);
         place(board, right, ox + 400 + ex - (noDock ? 50 : 0), 14, 552, 32);
+        obdBarAttach(board, new View[]{row}, right, Float.NaN, 14, 32, false);
         // #81 (shaharyarz): la fecha y la velocidad van alineadas por la base del texto de la hora; el clima y el saludo
         // iban centrados en su caja y quedaban ~6 px más altos. Se bajan a la misma línea (con la métrica real de la
         // fuente, así cuadra también con los textos más grandes). Wi-Fi, Bluetooth y el engranaje no se mueven.
@@ -3303,7 +3379,10 @@ public class Main extends Activity {
         if (faroT && Prem.cockpit()) buildCockpitMapTop(card);
         else if (faroT && Prem.cards()) buildCardsMapTop(card);
         else if (faroT) buildFaroMapTop(card);
-        else {
+        // 2.50 r3: el buscador y los botones de Faro, Carbono y Cards flotan sobre el mapa: los globitos no van encima
+        // (Sport Cockpit lo hace en ckApply: en Cabina esa capa queda tapada por la máscara del círculo)
+        if (faroT && !Prem.cockpit() && liveMap != null && mapTagBox instanceof ViewGroup) liveMap.setFloatingGroup((ViewGroup) mapTagBox);
+        if (!faroT) {
         LinearLayout topRow = new LinearLayout(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout tag = new LinearLayout(this);
@@ -3419,6 +3498,7 @@ public class Main extends Activity {
         mapGauge = null;
         ctlTopEdge = 0; ctlBottomEdge = 9999;
         boolean gaugeTopLeft = false;
+        View gaugeView = null;   // 2.50 r3: para que los globitos de las calles no queden encima
         // Aurora con «Solo mapa»: velocímetro mixto abajo a la izquierda (horizontal y vertical)
         final boolean premGauge = premium && mapOnly && carSpeed;
         if (premGauge || (!premium && !showCar && carSpeed && prefs.getBoolean("map_gauge", false))) {
@@ -3450,8 +3530,13 @@ public class Main extends Activity {
                 mapGaugeBox = gb;
             } else mapGaugeBox = null;
             place(card, gb, gx, gy, gs, gs);
+            gaugeView = gb;
             if (!gLeft) { if (gBottom) ctlBottomEdge = Math.min(ctlBottomEdge, gy); else ctlTopEdge = Math.max(ctlTopEdge, gy + gs); }
         } else mapGaugeBox = null;
+        // 2.50 r3: lo que flota sobre el mapa (botón del navegador, mini velocímetro, «Mapa en vivo» / «Ir a…»): los
+        // globitos de las calles que cruzan no se ponen encima (ahora bajan hasta el panel plegado, donde está el botón)
+        // (en Faro, Carbono, Cards y Cockpit mapTagBox es una capa del tamaño del mapa: van sus hijos, con setFloatingGroup)
+        if (liveMap != null) liveMap.setFloating(navBtn, gaugeView, faroT ? null : mapTagBox, navHud);
         // 2.35: los botones de «Explorar» (a la derecha) quedan entre lo de arriba y lo de abajo de este tema
         if (liveMap != null && !faroT) {
             float cb = Math.min(hasPanel ? panelY - 28 : mapH, ctlBottomEdge);
@@ -4680,7 +4765,8 @@ public class Main extends Activity {
     /** Aurora y Cobalto son gratis para todos desde la 2.24. Los temas siguientes: en StradaOS Prueba sin código
      *  y, en la versión normal, con el código atado al ID de la pantalla (Fase 3). */
     private boolean premiumUnlocked(String id) {
-        return Prem.known(id) && (Prem.free(id) || debugUnlock() || Lic.has(this, id) || (Canal.PLAY && Pay.owns(this, id)));
+        return Prem.known(id) && (Prem.free(id) || debugUnlock() || Lic.has(this, id) || (Canal.PLAY && Pay.owns(this, id))
+            || Trial.active(this, id));   // 2.51: prueba de 30 min con anuncio
     }
 
     /** StradaOS Prueba aplica los temas sin código, salvo que se quiera probar el desbloqueo como en la versión normal. */
@@ -5151,6 +5237,7 @@ public class Main extends Activity {
         if (prefs.getBoolean("status_icons", true)) {
             LinearLayout st = new LinearLayout(this);
             st.setGravity(Gravity.CENTER_VERTICAL);
+            addObdBtn(st);
             wifiIc = statusIcon(st, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(st, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -5176,6 +5263,8 @@ public class Main extends Activity {
         right.addView(gear, glp);
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
         place(board, right, x + w * 0.4f, 9, w * 0.6f, 32);
+        obdShortDate = true;
+        obdBarAttach(board, new View[]{row}, right, Float.NaN, 9, 32, false);
     }
 
     /** Columna izquierda: velocímetro arriba, nombre del vehículo con el GPS y el carro visto desde arriba. */
@@ -5783,6 +5872,7 @@ public class Main extends Activity {
             lt.setPadding((int) (8 * s), 0, 0, 0);
             logo.addView(lt);
             place(board, logo, x + w / 2 - 80, y, 160, cdTopH);
+            obdHide.add(logo);   // 2.52: con los datos del motor arriba, el logo deja el centro libre
         }
         LinearLayout proj = new LinearLayout(this);
         proj.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
@@ -5818,6 +5908,7 @@ public class Main extends Activity {
         wifiIc = null;
         btIc = null;
         if (prefs.getBoolean("status_icons", true)) {
+            addObdBtn(right);
             wifiIc = statusIcon(right, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(right, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -5856,6 +5947,7 @@ public class Main extends Activity {
         premTopRow = right;
         float rx = vertical ? x + w * 0.5f : x + w / 2 + 88;
         place(board, right, rx, y, xr - rx, cdTopH);
+        obdBarAttach(board, new View[]{proj}, right, Float.NaN, y, cdTopH, false);
     }
 
     /** Un botón de la barra de apps: el ícono (el de la app o el de la función) y, si se quiere, su nombre debajo. */
@@ -6821,6 +6913,8 @@ public class Main extends Activity {
         LinearLayout icons = new LinearLayout(this);
         icons.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         if (prefs.getBoolean("status_icons", true)) {
+            addObdBtn(icons);
+            if (obdBtnIc != null && LIGHT) obdBtnIc.setColorFilter(Mirage.text(true));
             wifiIc = statusIcon(icons, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(icons, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -6845,11 +6939,13 @@ public class Main extends Activity {
         gear.setContentDescription(I18n.t("Ajustes"));
         icons.addView(gear, new LinearLayout.LayoutParams((int) (36 * s), (int) (32 * s)));
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
-        float iw = (prefs.getBoolean("status_icons", true) ? 72 : 0) + (noDock ? 34 : 0) + 36;
+        float iw = (prefs.getBoolean("status_icons", true) ? 72 : 0) + (obdBtnIc != null ? 36 : 0) + (noDock ? 34 : 0) + 36;
         // la hora tan grande como quepa (sin el tamaño de letra de Apariencia: ya llena la tarjeta)
         float dateH = 18, wxH = withWx ? 22 : 0;
         float em = Math.min((w - 2 * p) / (vertical ? 3.4f : 3.9f), (hh - 2 * p + 6 - dateH - 8 - (wxH > 0 ? wxH + 8 : 0)) / 1.0f);
         em = Math.max(30, Math.min(withWx ? 54 : 64, em));
+        // 2.52 (#105): con los datos del motor a la derecha de la hora, la hora un poco más chica para que quepan grandes
+        if (obdBarOn() && !vertical) em = Math.min(em, 50);
         timeTv = mgTv("", 1, false, false);
         timeTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * s);
         timeTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
@@ -6861,6 +6957,9 @@ public class Main extends Activity {
         // Wi-Fi, Bluetooth y Ajustes a la derecha de la fecha (así nunca chocan con la hora grande)
         place(card, icons, w - 8 - iw, y0 + em * 1.02f + 8 + dateH / 2 - 16, iw, 32);
         mgClock = true;
+        // 2.52 (#105): los datos del motor a la derecha de la hora (en dos filas si hace falta)
+        obdBarAttach(card, new View[]{timeTv}, null, w - p, y0, em * 1.02f, true);
+        if (obdBar != null) obdBar.setColors(Mirage.text(LIGHT), dateTv.getCurrentTextColor());
         if (withWx) {
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -7430,6 +7529,8 @@ public class Main extends Activity {
 
     private String ckDock = "left";
     private boolean ckPlayerLeft = true, ckWide, ckClock;
+    /** Pruebas: el rumbo del último «pos:» (para que «cruces-demo» ponga los globitos delante del carro). */
+    private float testBr = Float.NaN;
     private float ckTopH, ckRailX, ckRailY, ckRailW, ckRailH, ckDockX, ckDockY, ckDockW, ckDockH,
         ckBodyX, ckBodyY, ckBodyW, ckBodyH, ckPX, ckPY, ckPW, ckPH, ckIns,
         ckPlX, ckPlY, ckPlW, ckPlH, ckMtX, ckMtY, ckMtW, ckMtH;
@@ -7595,6 +7696,7 @@ public class Main extends Activity {
         wifiIc = null;
         btIc = null;
         if (prefs.getBoolean("status_icons", true)) {
+            addObdBtn(right);
             wifiIc = statusIcon(right, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(right, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -7620,6 +7722,7 @@ public class Main extends Activity {
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
         premTopRow = right;
         place(board, right, x + w * 0.6f, y, w * 0.4f, ckTopH);
+        obdBarAttach(board, new View[]{proj}, right, Float.NaN, y, ckTopH, false);
     }
 
     /** Barra de apps a un costado: una tarjeta alta con los botones de arriba abajo (si no caben, se desliza). */
@@ -7740,6 +7843,14 @@ public class Main extends Activity {
         if (ckHoleMask != null) ckHoleMask.setHole(l * s, tp * s, rt * s, bt * s, rad * s);
         if (ckRing != null) ckRing.set(l * s, tp * s, rt * s, bt * s, rad * s, 1 - t);
         if (liveMap != null) liveMap.setHoleFocus(l * s, tp * s, rt * s, bt * s);
+        // 2.50 r3 (Andrés, Picanto): en Mapa, la pestaña de la hora y el clima (y encima los puntitos del carrusel) tapa el
+        // centro de abajo del mapa: el carro sube lo justo para que la píldora del nombre quede encima de ella, no detrás
+        if (liveMap != null) {
+            if (t > 0.5f) liveMap.setBottomBlock((W / 2 - ckTabW / 2) * s, (H - ckTabH * 0.62f - 16) * s, (W / 2 + ckTabW / 2) * s, H * s);
+            else liveMap.clearBottomBlock();
+            // y el buscador y los botones de Mapa: los globitos no van debajo de ellos (en Cabina no se ven)
+            liveMap.setFloatingGroup(t > 0.5f && mapTagBox instanceof ViewGroup ? (ViewGroup) mapTagBox : null);
+        }
         if (ckGauge != null) {
             // chico abajo a la izquierda, adentro de la curva de la píldora
             float small = H * 0.42f, sc = 1 + (small / D - 1) * t;
@@ -7776,7 +7887,9 @@ public class Main extends Activity {
         // 2.41: con el mapa sin conexión la atribución es más ancha que el círculo y se cortaba: ahora tiene un ancho máximo
         if (ckWide) liveMap.setAttributionCentered(((mapW / 2 + ckTabW / 2) + (mapW - 80)) / 2 * s, (mapH - 24) * s,
             Math.max(60, (mapW - 80) - (mapW / 2 + ckTabW / 2) - 16) * s);
-        else liveMap.setAttributionCentered(ckMx * s, (ckCy + ckD * 0.33f) * s, ckD * 0.66f * s);
+        // 2.50 r3: en Cabina va ARRIBA dentro del círculo (antes abajo): abajo queda el sitio para el carro «Abajo» y la
+        // píldora del nombre de la calle (antes el carro quedaba detrás de la atribución y la píldora encima del carro)
+        else liveMap.setAttributionCentered(ckMx * s, (ckCy - ckD * 0.31f) * s, ckD * 0.66f * s, true);
         liveMap.setZoomBias(ckWide ? 0 : -1);
     }
 
@@ -8278,6 +8391,7 @@ public class Main extends Activity {
         wifiIc = null;
         btIc = null;
         if (prefs.getBoolean("status_icons", true)) {
+            addObdBtn(left);
             wifiIc = statusIcon(left, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(left, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -8342,6 +8456,8 @@ public class Main extends Activity {
         right.addView(gear, glp);
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
         place(board, right, x + w * 0.36f, y, w * 0.64f, cbTopH);
+        obdShortDate = true;
+        obdBarAttach(board, new View[]{left, proj}, right, Float.NaN, y, cbTopH, false);
     }
 
     /**
@@ -8788,6 +8904,7 @@ public class Main extends Activity {
             LinearLayout st = new LinearLayout(this);
             st.setGravity(Gravity.CENTER_VERTICAL);
             st.setPadding(0, 0, (int) (4 * s), 0);
+            addObdBtn(st);
             wifiIc = statusIcon(st, "wifi", new Runnable() { public void run() { toggleWifi(); } },
                 new Runnable() { public void run() { openSettingsPage(Settings.ACTION_WIFI_SETTINGS, new Runnable() { public void run() { openSystemSettings(); } }); } });
             btIc = statusIcon(st, "bluetooth", new Runnable() { public void run() { toggleBt(); } },
@@ -8838,6 +8955,7 @@ public class Main extends Activity {
             appsBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openDrawer(); } });
         }
         place(board, right, bx - 10 - 560, 16, 560, 32);
+        obdBarAttach(board, new View[]{row}, right, Float.NaN, 16, 32, false);
     }
 
     /** Con «Solo mapa» no hay tarjetas: la velocidad y el GPS se siguen calculando (para la de arriba) sin mostrarse. */
@@ -9240,7 +9358,10 @@ public class Main extends Activity {
         nameRow.setPadding((int) (2 * s), (int) (9 * s), (int) (2 * s), 0);
         TextView nm = tv(Prem.name(id), 15, TEXT, true);
         nameRow.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+        final boolean trying = !free && Trial.active(this, id);   // 2.51: en prueba de 30 min
         TextView badge = tv(inUse ? "En uso" : free ? "Gratis" : "Premium", 11, inUse ? 0xFFFFFFFF : RED, true);
+        if (trying) badge.setText(I18n.t("Prueba · {} min").replace("{}", String.valueOf(Trial.leftMin(this))));
+        if (trying) trialBadge = badge;
         badge.setBackground(inUse ? round(RED, 10) : round(RED_DARK, 10));
         badge.setPadding((int) (8 * s), (int) (2 * s), (int) (8 * s), (int) (2 * s));
         nameRow.addView(badge);
@@ -9266,6 +9387,29 @@ public class Main extends Activity {
         more.setPadding((int) (12 * s), (int) (8 * s), (int) (8 * s), (int) (8 * s));
         br.addView(more);
         cell.addView(br);
+        if (!unlocked && !free && Trial.enabled(this)) {
+            // 2.51: probar 30 min viendo un anuncio en el celular (nunca anuncios en la pantalla de StradaOS)
+            TextView tr = tv(I18n.t("Probar {} min gratis").replace("{}", String.valueOf(Trial.minutes(this))), 12.5f, TEXT, true);
+            tr.setText(tr.getText() + " ");
+            tr.setEllipsize(null);
+            tr.setGravity(Gravity.CENTER);
+            GradientDrawable tb2 = round(0x00000000, 16);
+            tb2.setStroke(Math.max(1, (int) (1.5f * s)), RED);
+            tr.setBackground(tb2);
+            tr.setPadding((int) (13 * s), (int) (6 * s), (int) (13 * s), (int) (6 * s));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+            tlp.topMargin = (int) (8 * s);
+            cell.addView(tr, tlp);
+            tr.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { trialAsk(id); } });
+        }
+        if (trying) {
+            TextView tl = tv(I18n.t("Quedan {} min de prueba · Comprar").replace("{}", String.valueOf(Trial.leftMin(this))), 11.5f, RED, true);
+            multiLine(tl);
+            tl.setPadding((int) (2 * s), (int) (8 * s), 0, 0);
+            cell.addView(tl);
+            tl.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { unlockDialog(id); } });
+            trialLine = tl;
+        }
         View.OnClickListener act = new View.OnClickListener() { public void onClick(View v) {
             if (!unlocked) unlockDialog(id); else applyPremium(inUse ? null : id);
         }};
@@ -9553,6 +9697,299 @@ public class Main extends Activity {
             .setPositiveButton("Aplicar ahora", new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d, int w) { if (Prem.known(th)) applyPremium(th); } })
             .setNegativeButton("Después", null)
+            .show();
+    }
+
+    // ── Probar un tema de pago viendo un anuncio (2.51): la app no muestra anuncios; el anuncio sale en el celular ──
+
+    /** «Probar 30 min»: solo con el carro detenido, y una vez al día por tema. */
+    private void trialAsk(final String id) {
+        float v = currentKmh();
+        if (!Float.isNaN(v) && v > 5) { toast("Puedes probar un tema con el carro detenido."); return; }
+        if (Trial.triedRecently(this, id)) {
+            new TB(this, dlg()).raw()
+                .setTitle(I18n.t("Probar {}").replace("{}", Prem.name(id)))
+                .setMessage(I18n.t("Ya probaste {} hoy en esta pantalla. Puedes probar cada tema 1 vez al día.").replace("{}", Prem.name(id)))
+                .setPositiveButton(I18n.t("Comprar"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { unlockDialog(id); } })
+                .setNegativeButton(I18n.t("Cerrar"), null)
+                .show();
+            return;
+        }
+        if (prefs.getBoolean("try_skip_intro", false)) trialQr(id); else trialIntro(id);
+    }
+
+    /** Antes del anuncio: qué pasa, que solo hay anuncio si uno lo pide y que StradaOS no recibe datos. */
+    private void trialIntro(final String id) {
+        int min = Trial.minutes(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * s);
+        box.setPadding(pad, (int) (12 * s), pad, 0);
+        String[] lines = {
+            I18n.t("Mira un anuncio corto en tu celular y prueba {} gratis durante {1} minutos en esta pantalla. Así apoyas a StradaOS sin pagar.")
+                .replace("{1}", String.valueOf(min)).replace("{}", Prem.name(id)),
+            I18n.t("Solo hay anuncio cuando tú lo pides: StradaOS nunca muestra anuncios en la pantalla principal."),
+            I18n.t("El anuncio lo pone Google en tu celular. StradaOS no recibe tus datos."),
+            I18n.t("Puedes probar cada tema 1 vez al día. Los minutos solo cuentan con la pantalla encendida.")};
+        for (int i = 0; i < lines.length; i++) {
+            TextView t = tv("", i == 0 ? 15 : 13, i == 0 ? TEXT : SOFT, false);
+            t.setText(lines[i]);
+            multiLine(t);
+            t.setPadding(0, i == 0 ? 0 : (int) (10 * s), 0, 0);
+            box.addView(t);
+        }
+        final android.widget.CheckBox cb = new android.widget.CheckBox(this);
+        cb.setText(I18n.t("No volver a mostrar"));
+        cb.setTextColor(SOFT);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * s * FONT);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
+        cl.topMargin = (int) (12 * s);
+        box.addView(cb, cl);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        new TB(this, dlg()).raw().wide()
+            .setTitle(I18n.t("Probar {}").replace("{}", Prem.name(id)))
+            .setView(sv)
+            .setPositiveButton(I18n.t("Ver el anuncio en el celular"), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (cb.isChecked()) prefs.edit().putBoolean("try_skip_intro", true).apply();
+                    trialQr(id);
+                } })
+            .setNeutralButton(I18n.t("Comprar"), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (cb.isChecked()) prefs.edit().putBoolean("try_skip_intro", true).apply();
+                    unlockDialog(id);
+                } })
+            .setNegativeButton(I18n.t("Cancelar"), null)
+            .show();
+    }
+
+    private int trialPollGen;
+
+    /** El QR para el celular. Con internet en la pantalla, el tema se activa solo; sin internet, se escribe el código. */
+    private void trialQr(final String id) {
+        String n = Trial.pendingNonce(this, id);
+        if (n == null) n = Trial.newRequest(this, id);
+        final String url = Trial.url(this, id, n);
+        LinearLayout box = new LinearLayout(this);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = (int) (20 * s);
+        box.setPadding(pad, pad, pad, (int) (6 * s));
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        boolean narrow = dm.widthPixels < dm.heightPixels;
+        box.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        ImageView qr = new ImageView(this);
+        qr.setImageBitmap(qrBitmap(url, (int) (190 * s)));
+        // fondo blanco con margen: algunos celulares no leen el QR sobre el fondo oscuro del diálogo
+        qr.setBackgroundColor(Color.WHITE);
+        int qp = (int) (8 * s);
+        qr.setPadding(qp, qp, qp, qp);
+        box.addView(qr, new LinearLayout.LayoutParams((int) (206 * s), (int) (206 * s)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(narrow ? 0 : (int) (20 * s), narrow ? (int) (14 * s) : 0, 0, 0);
+        String[] steps = {
+            I18n.t("1. Escanea el código con la cámara de tu celular."),
+            I18n.t("2. Mira el anuncio en la página que se abre."),
+            I18n.t("3. {} se activa solo en esta pantalla si tiene internet. Si no tiene, toca «Escribir el código».").replace("{}", Prem.name(id))};
+        for (int i = 0; i < steps.length; i++) {
+            TextView t = tv("", 13, SOFT, false);
+            t.setText(steps[i]);
+            multiLine(t);
+            t.setPadding(0, i == 0 ? 0 : (int) (8 * s), 0, 0);
+            col.addView(t);
+        }
+        final TextView st = tv("Esperando el anuncio…", 12, MUTED, false);
+        multiLine(st);
+        st.setPadding(0, (int) (12 * s), 0, 0);
+        col.addView(st);
+        box.addView(col, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        final int gen = ++trialPollGen;
+        final AlertDialog d = new TB(this, dlg()).raw().wide()
+            .setTitle(I18n.t("Probar {}").replace("{}", Prem.name(id)))
+            .setView(sv)
+            .setPositiveButton(I18n.t("Escribir el código"), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface di, int w) { trialPollGen++; trialCodeDialog(id); } })
+            .setNegativeButton(I18n.t("Cancelar"), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface di, int w) { trialPollGen++; } })
+            .setNeutralButton(Trial.canHere(this) ? I18n.t("Ver el anuncio en esta pantalla") : null, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface di, int w) { trialHere(id); } })
+            .show();
+        // pregunta al servicio cada 4 s mientras el QR esté a la vista (máximo 30 minutos)
+        new Thread(new Runnable() { public void run() {
+            long end = SystemClock.uptimeMillis() + 30 * 60000L;
+            int fails = 0;
+            while (gen == trialPollGen && SystemClock.uptimeMillis() < end && !isFinishing()) {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+                if (gen != trialPollGen || d == null || !d.isShowing()) return;
+                final int r = Trial.poll(Main.this, id);
+                if (r == Trial.OK) {
+                    h.post(new Runnable() { public void run() {
+                        try { d.dismiss(); } catch (Throwable ignored) { }
+                        trialStart(id);
+                    }});
+                    return;
+                }
+                fails = r == Trial.NO_NET ? fails + 1 : 0;
+                final boolean offline = fails >= 3;
+                h.post(new Runnable() { public void run() {
+                    st.setText(I18n.t(offline ? "Esta pantalla no tiene internet: cuando el celular te dé el código, toca «Escribir el código»."
+                        : "Esperando el anuncio…"));
+                }});
+            }
+        }}).start();
+    }
+
+    /** 3.ª forma (2.51): abre la página del anuncio en el navegador de esta pantalla y espera el código (al volver a
+     *  StradaOS, con «Volver a StradaOS» de la página o con Inicio, pregunta enseguida). */
+    private void trialHere(final String id) {
+        String n = Trial.pendingNonce(this, id);
+        if (n == null) n = Trial.newRequest(this, id);
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Trial.urlHere(this, id, n))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable e) {
+            toast("No se pudo abrir el navegador de esta pantalla.");
+            trialQr(id);
+            return;
+        }
+        final int gen = ++trialPollGen;
+        new Thread(new Runnable() { public void run() {
+            long end = SystemClock.uptimeMillis() + 30 * 60000L;
+            while (gen == trialPollGen && SystemClock.uptimeMillis() < end && !isFinishing()) {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+                if (gen != trialPollGen || Trial.active(Main.this, id)) return;
+                if (Trial.poll(Main.this, id) == Trial.OK) {
+                    trialPollGen++;
+                    h.post(new Runnable() { public void run() { if (!Trial.active(Main.this, id)) trialStart(id); } });
+                    return;
+                }
+            }
+        }}).start();
+    }
+
+    /** Al volver a StradaOS con una prueba pedida: pregunta una vez enseguida (la app pudo estar congelada afuera). */
+    private void trialPollNow() {
+        final String id = Trial.pendingTheme(this);
+        if (id == null || Trial.active(this, id)) return;
+        new Thread(new Runnable() { public void run() {
+            if (Trial.poll(Main.this, id) == Trial.OK) {
+                trialPollGen++;
+                h.post(new Runnable() { public void run() { if (!Trial.active(Main.this, id)) trialStart(id); } });
+            }
+        }}).start();
+    }
+
+    private void trialCodeDialog(final String id) {
+        final android.widget.EditText et = field();
+        et.setSingleLine(true);
+        et.setHint("XXXX-XXXX");
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * s);
+        box.setPadding(pad, (int) (10 * s), pad, 0);
+        box.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        TextView hint = tv("Es el código de 8 letras y números que te muestra el celular después del anuncio.", 12, MUTED, false);
+        multiLine(hint);
+        hint.setPadding(0, (int) (8 * s), 0, 0);
+        box.addView(hint);
+        new TB(this, dlg())
+            .setTitle("Escribe el código de la prueba")
+            .setView(box)
+            .setPositiveButton("Activar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (Trial.matches(Main.this, id, et.getText().toString())) { trialStart(id); return; }
+                    new TB(Main.this, dlg()).setTitle("No se pudo activar")
+                        .setMessage(Trial.pendingNonce(Main.this, id) == null
+                            ? "El código venció. Vuelve a tocar «Probar» para pedir uno nuevo."
+                            : "Ese código no es el de esta prueba. Revisa que esté bien escrito y que sea el del último código QR.")
+                        .setPositiveButton("Intentar de nuevo", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d2, int w2) { trialCodeDialog(id); } })
+                        .setNeutralButton("Ver el código QR", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d2, int w2) { trialQr(id); } })
+                        .setNegativeButton("Cerrar", null).show();
+                } })
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
+    /** Empieza la prueba y pone el tema (sin abrir Ajustes de nuevo si ya están abiertos). */
+    private void trialStart(String id) {
+        int min = Trial.minutes(this);
+        Trial.start(this, id, prefs.getString("premium_theme", null), min * 60000L);
+        prefs.edit().putString("premium_theme", id).apply();
+        rebuild();
+        if (settingsView != null && settingsCat == C_STYLE) showSettings(C_STYLE);
+        toast(I18n.t("¡Listo! Prueba de {} por {1} minutos.").replace("{1}", String.valueOf(min)).replace("{}", Prem.name(id)));
+        h.removeCallbacks(trialTick);
+        h.postDelayed(trialTick, 15000);
+    }
+
+    private boolean trialWaitShown;
+    /** uptimeMillis en que se acabó el tiempo de la prueba (para esperar un dato de velocidad), 0 = no se ha acabado. */
+    private long trialOverAt;
+    /** Etiqueta «Prueba · N min» y línea «Quedan N min» de la tarjeta en prueba (Personalización), para refrescarlas. */
+    private TextView trialBadge, trialLine;
+
+    private void trialRefreshCard() {
+        int m = Trial.leftMin(this);
+        if (trialBadge != null && trialBadge.getParent() != null) trialBadge.setText(I18n.t("Prueba · {} min").replace("{}", String.valueOf(m)));
+        if (trialLine != null && trialLine.getParent() != null) trialLine.setText(I18n.t("Quedan {} min de prueba · Comprar").replace("{}", String.valueOf(m)));
+    }
+
+    /** Cada 15 s: descuenta los minutos (solo con la pantalla encendida), avisa a los 2 minutos y termina la prueba
+     *  cuando el carro está detenido. */
+    private final Runnable trialTick = new Runnable() { public void run() {
+        h.removeCallbacks(this);
+        if (isFinishing()) return;
+        String t = Trial.theme(Main.this);
+        if (t == null) { Trial.tick(Main.this, true); trialWaitShown = false; return; }
+        boolean on = true;
+        try { on = ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isScreenOn(); } catch (Throwable ignored) { }
+        int r = Trial.tick(Main.this, on);
+        trialRefreshCard();
+        if (r == Trial.TICK_WARN) toast(I18n.t("Quedan 2 minutos de la prueba de {}.").replace("{}", Prem.name(t)));
+        if (r == Trial.TICK_OVER) {
+            float v = currentKmh();
+            long now = SystemClock.uptimeMillis();
+            if (trialOverAt == 0) trialOverAt = now;
+            boolean moving = !Float.isNaN(v) && v > 3;
+            // sin velocidad reciente (p. ej. recién vuelve a StradaOS y el GPS aún no da dato: 13 dic., terminó a 18 km/h)
+            // espera hasta 2 min a tener un dato antes de dar por hecho que el carro está detenido
+            boolean unknown = Float.isNaN(v) && now - trialOverAt < 120000;
+            if (moving || unknown) {
+                // con el carro andando no se cambia nada: el tema vuelve cuando la velocidad llegue a 0
+                if (moving && !trialWaitShown) { trialWaitShown = true; toast(I18n.t("La prueba de {} terminó. El tema cambia cuando el carro se detenga.").replace("{}", Prem.name(t))); }
+                h.postDelayed(this, 3000);
+                return;
+            }
+            trialOverAt = 0;
+            trialFinish(t);
+            return;
+        }
+        h.postDelayed(this, 15000);
+    }};
+
+    private void trialFinish(final String t) {
+        trialWaitShown = false;
+        String back = Trial.end(this, prefs.getString("premium_theme", null));
+        if (back != null) {
+            SharedPreferences.Editor e = prefs.edit();
+            if (back.length() > 0 && premiumUnlocked(back)) e.putString("premium_theme", back); else e.remove("premium_theme");
+            e.apply();
+            rebuild();
+        }
+        if (settingsView != null && settingsCat == C_STYLE) showSettings(C_STYLE);
+        new TB(this, dlg()).raw()
+            .setTitle(I18n.t("Terminó la prueba de {}").replace("{}", Prem.name(t)))
+            .setMessage(I18n.t("Gracias por probarlo. Si te gustó, puedes tenerlo para siempre en esta pantalla."))
+            .setPositiveButton(I18n.t("Comprar"), new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { unlockDialog(t); } })
+            .setNegativeButton(I18n.t("Cerrar"), null)
             .show();
     }
 
@@ -10585,7 +11022,7 @@ public class Main extends Activity {
                 timeTv.setText(ss);
             }
         }
-        String d = I18n.sdf(ckClock || mgClock || (vertical && !(premium && !mapOnly)) ? "EEE d MMM" : I18n.datePattern()).format(now);
+        String d = I18n.sdf(ckClock || mgClock || (vertical && !(premium && !mapOnly)) || (obdShortDate && obdBarOn()) ? "EEE d MMM" : I18n.datePattern()).format(now);
         dateTv.setText(d.substring(0, 1).toUpperCase(I18n.loc) + d.substring(1));
         greetTv.setText(greetingText());
     }
@@ -10726,11 +11163,20 @@ public class Main extends Activity {
     // sale arriba al centro un aviso rojo, encima de cualquier tema, y suena un pitido (si está activado) al pasarla y
     // cada 15 s mientras siga por encima. Se quita al bajar 3 por debajo. Es la velocidad que se ve (con la corrección
     // del velocímetro); no depende de la navegación ni de internet.
-    static final int[] WARN_KMH = {0, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130};
-    static final int[] WARN_MPH = {0, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80};
+    // 2.50 (#121, AL3MDHz): de 20 a 165 km/h (antes 40-130) y de 15 a 100 mph, de 5 en 5
+    static final int[] WARN_KMH = steps(20, 165);
+    static final int[] WARN_MPH = steps(15, 100);
+    // 2.50 (#121): la alerta se puede quitar sola (y deja de pitar) tras 30 s o 1 min por encima; vuelve al bajar y pasarla otra vez
+    static final int[] WARN_HIDE_S = {0, 30, 60};
     private TextView speedWarnTv;
-    private boolean speedWarnOn;
-    private long speedWarnBeepAt;
+    private boolean speedWarnOn, speedWarnGone;
+    private long speedWarnBeepAt, speedWarnSince;
+
+    private static int[] steps(int from, int to) {
+        int[] r = new int[(to - from) / 5 + 2];
+        for (int i = 1; i < r.length; i++) r[i] = from + (i - 1) * 5;
+        return r;
+    }
 
     /** Límite elegido en la unidad que se muestra (0 = apagada). Se guarda en km/h. */
     private int speedWarnLimit() {
@@ -10744,6 +11190,17 @@ public class Main extends Activity {
         boolean over = lim > 0 && (speedWarnOn ? v >= lim - 3 : v >= lim);
         if (!over) {
             speedWarnOn = false;
+            speedWarnGone = false;
+            if (speedWarnTv != null) speedWarnTv.setVisibility(View.GONE);
+            return;
+        }
+        long now0 = SystemClock.elapsedRealtime();
+        if (!speedWarnOn) speedWarnSince = now0;
+        int hideS = prefs.getInt("speed_warn_hide", 0);
+        if (speedWarnGone || (hideS > 0 && now0 - speedWarnSince > hideS * 1000L)) {
+            // ya se quitó sola: sin aviso ni pitido hasta que baje y la pase otra vez
+            speedWarnGone = true;
+            speedWarnOn = true;
             if (speedWarnTv != null) speedWarnTv.setVisibility(View.GONE);
             return;
         }
@@ -11060,6 +11517,18 @@ public class Main extends Activity {
             boolean aaPaused = Boolean.FALSE.equals(NotifArt.lastPlaying) || now - NotifArt.lastAt > 60000;
             if (t.clear || !aaPaused || !Boolean.TRUE.equals(t.playing)) return;
         }
+        // 2.50 (#103, RGalindo2004: pantalla HCN con Open Headunit): la pantalla avisa la canción de Android Auto (fuente
+        // «hcn») y el celular manda la misma por Bluetooth (AVRCP) cada segundo. La etiqueta saltaba entre «Open Headunit»
+        // y «Bluetooth». Si otra fuente ya muestra esa misma canción hace poco, Bluetooth solo aporta tiempo y estado.
+        if (!aaOwns && "bt".equals(t.origin) && !t.clear && curOrigin != null && !"bt".equals(curOrigin)
+                && t.title != null && sameTitle(t.title, curTitle) && now - otherAt < 60000) {
+            if (t.polled && Boolean.FALSE.equals(t.playing)) t.playing = null;
+            t.title = null;
+            t.source = null;
+            t.artist = null;
+            hasContent = false;
+            btSameSkips++;
+        }
         if (aaOwns && "bt".equals(t.origin)) {
             if (t.clear) return;
             if (t.polled && Boolean.FALSE.equals(t.playing)) t.playing = null; // estado local del servicio, no el real
@@ -11077,7 +11546,7 @@ public class Main extends Activity {
                 h.postDelayed(aaWait, 5000);
             }
         }
-        if (hasContent && !t.clear) curOrigin = t.origin;
+        if (hasContent && !t.clear) { curOrigin = t.origin; if (!"bt".equals(t.origin)) otherAt = now; }
         if (t.clear) {
             curOrigin = null;
             curTitle = curArtist = curSource = null;
@@ -11344,6 +11813,7 @@ public class Main extends Activity {
                 + "\nBluetooth del sistema (AVRCP): " + (NowPlaying.avrcpAt == 0 ? "ningún aviso"
                     : NowPlaying.avrcpCount + " avisos, el último hace " + ((SystemClock.elapsedRealtime() - NowPlaying.avrcpAt) / 1000)
                     + " s: " + NowPlaying.avrcpLast)
+                + (btSameSkips > 0 ? "\nBluetooth con la misma canción de otra fuente: " + btSameSkips : "")
                 + "\nApp Bluetooth conectada: " + (bt != null && bt.isConnected() ? "sí" : "no")
                 + "\nAudio Bluetooth automático: " + (clwBt ? (btAutoOn() ? "activado" : "desactivado") : "no aplica (otra marca)")
                 + (clwBt ? "" : "\nApp de música Bluetooth: " + (btMusicApp() != null ? btMusicApp().getPackageName() : "no encontrada")
@@ -11772,6 +12242,7 @@ public class Main extends Activity {
 
     private void applyAccent() {
         RED = prefs.getInt("accent", 0xFFFE3211);
+        Cobalto.acc = prefs.getBoolean("cobalto_accent", false) ? RED : 0;   // 2.50 (#130)
         int r = (RED >> 16) & 255, g = (RED >> 8) & 255, b = RED & 255;
         int br = (BG >> 16) & 255, bgc = (BG >> 8) & 255, bb = BG & 255, pct = LIGHT ? 16 : 18;
         RED_DARK = 0xFF000000 | ((r * pct / 100 + br * (100 - pct) / 100) << 16) | ((g * pct / 100 + bgc * (100 - pct) / 100) << 8) | (b * pct / 100 + bb * (100 - pct) / 100);
@@ -12286,6 +12757,7 @@ public class Main extends Activity {
         String mode = prefs.getString("theme", "dark");
         LIGHT = !themeDark(mode);
         MAP_LIGHT = mapLight();
+        MAP_STYLE = MAP_LIGHT ? MapStyle.day(prefs) : MapStyle.night(prefs);
         if (LIGHT) {
             BG = 0xFFE9ECF1; CARD = 0xFFFFFFFF; INNER = 0xFFF1F3F7; BTN = 0xFFE2E6EC; DOCK = 0xFFDDE1E8;
             TEXT = 0xFF14161B; MUTED = 0xFF6B7280; SOFT = 0xFF3A404C; CIRCLE = 0xFFFFFFFF; ICON = 0xFF2B303A;
@@ -12319,7 +12791,7 @@ public class Main extends Activity {
     }
 
     /** Lo que se ve ahora (interfaz y mapa): si cambia algo, se vuelve a armar la pantalla. */
-    private int themeKey() { return (LIGHT ? 1 : 0) | (MAP_LIGHT ? 2 : 0); }
+    private int themeKey() { return (LIGHT ? 1 : 0) | (MAP_LIGHT ? 2 : 0) | (MAP_STYLE << 2); }
 
     /** ¿La interfaz o el mapa usan este modo («system», «auto»…)? */
     private boolean themeUses(String mode) {
@@ -12458,6 +12930,183 @@ public class Main extends Activity {
         String t = carDataText();
         carDataTv.setText(t);
         carDataTv.setVisibility(t.length() == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    // ── 2.52 (#105): datos del escáner OBD-II en la barra de arriba ──
+    private ObdBar obdBar;
+    private ImageView obdBtnIc;
+    /**
+     * Lo que se esconde mientras se ven los datos, para dejarles espacio: el logo de Premium Cards (va justo en el
+     * centro) y el saludo del inicio clásico.
+     */
+    private final List<View> obdHide = new ArrayList<View>();
+    /** Faro y Carbono: con los datos arriba, la fecha corta («Lun 14 dic») para que quepan sin achicarse. */
+    private boolean obdShortDate;
+    private View[] obdLeftViews;
+    private View obdRightView;
+    private ViewGroup obdParent;
+    private float obdRightLimit, obdY, obdH;
+
+    /** ¿Se ven los datos en la barra? (el monitor del motor encendido y el botón o el ajuste en «sí»). */
+    private boolean obdBarOn() { return obdOn() && prefs.getBoolean("obd_bar", false); }
+
+    /**
+     * El botón de la barra (al lado del Wi-Fi): enciende y apaga los datos; sostenido, abre sus ajustes. Solo con el
+     * monitor del motor encendido y si no se escondió en Ajustes.
+     */
+    private void addObdBtn(LinearLayout parent) {
+        if (!obdOn() || !prefs.getBoolean("obd_bar_btn", true)) return;
+        obdBtnIc = statusIcon(parent, "speed", new Runnable() { public void run() { toggleObdBar(); } },
+            new Runnable() { public void run() { openObdBarSettings(); } });
+        ((View) obdBtnIc.getParent()).setContentDescription(I18n.t("Datos del motor en la barra"));
+        updateObdBtn();
+    }
+
+    private void updateObdBtn() {
+        if (obdBtnIc == null) return;
+        obdBtnIc.setAlpha(obdBarOn() ? 1f : 0.45f);
+    }
+
+    private void toggleObdBar() {
+        boolean on = !prefs.getBoolean("obd_bar", false);
+        prefs.edit().putBoolean("obd_bar", on).apply();
+        if (on && !Obd.running() && prefs.contains("obd_addr")) obdDialogs().reconnect();
+        obdBarChanged();
+        toast(on ? "Datos del motor arriba" : "Datos del motor ocultos");
+    }
+
+    /** Se encendieron o apagaron los datos: Mirage vuelve a armar la tarjeta de la hora (cambia su tamaño); los demás, solo se muestran u ocultan. */
+    private void obdBarChanged() {
+        if (premium && Prem.mirage()) rebuild();
+        else showObdBar();
+    }
+
+    private void openObdBarSettings() { settingsSub = "obd_bar"; showSettings(C_VEHICLE); }
+
+    /**
+     * Pone los datos en el hueco libre de la barra: entre lo de la izquierda («lefts», donde termina su contenido) y lo
+     * de la derecha («right», donde empieza el suyo) o «rightLimit» (en unidades de diseño, dentro de «parent»). Se
+     * recalcula solo cada vez que la barra cambia (la hora, el clima, la canción…).
+     */
+    private void obdBarAttach(ViewGroup parent, View[] lefts, View right, float rightLimit, float y, float h, boolean twoRows) {
+        obdBar = null;
+        if (!obdOn()) return;
+        ObdBar b = new ObdBar(this, s);
+        b.setColors(TEXT, MUTED).setTwoRows(twoRows);
+        b.setActions(new Runnable() { public void run() { openVehiclePanel(); } },
+            new Runnable() { public void run() { openObdBarSettings(); } });
+        obdBar = b;
+        obdParent = parent;
+        obdLeftViews = lefts;
+        obdRightView = right;
+        obdRightLimit = rightLimit;
+        obdY = y;
+        obdH = h;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, (int) (h * s));
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.topMargin = (int) (y * s);
+        parent.addView(b, lp);
+        final ViewGroup par = parent;
+        parent.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) {
+                if (obdBar == null || obdParent != par) { par.removeOnLayoutChangeListener(this); return; }
+                par.post(obdFit);
+            }
+        });
+        showObdBar();
+    }
+
+    /** Muestra u oculta los datos según el ajuste (sin volver a armar el inicio). */
+    private void showObdBar() {
+        boolean on = obdBarOn();
+        if (obdBar != null) {
+            obdBar.reload();
+            obdBar.setVisibility(on && obdBar.count() > 0 ? View.VISIBLE : View.GONE);
+        }
+        for (View v : obdHide) v.setVisibility(on && obdBar != null ? View.GONE : View.VISIBLE);
+        if (obdShortDate && dateTv != null) updateClock();
+        updateObdBtn();
+        if (obdParent != null) obdParent.post(obdFit);
+    }
+
+    private final Runnable obdFit = new Runnable() { public void run() { fitObdBar(); } };
+
+    /** Acomoda los datos en el hueco que queda libre en la barra. */
+    private void fitObdBar() {
+        if (obdBar == null || obdParent == null || obdBar.getParent() != obdParent) return;
+        float m = 14 * s, L = 0, R = obdParent.getWidth();
+        if (obdLeftViews != null) for (View v : obdLeftViews) if (v != null) L = Math.max(L, contentRight(v, obdParent));
+        if (obdRightView != null) R = Math.min(R, contentLeft(obdRightView, obdParent));
+        if (!Float.isNaN(obdRightLimit)) R = Math.min(R, obdRightLimit * s);
+        int x = (int) (L + m), w = (int) (R - m - x);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) obdBar.getLayoutParams();
+        boolean room = w >= 64 * s;
+        if (!room) w = 1;
+        if (lp.leftMargin != x || lp.width != w) {
+            lp.leftMargin = x;
+            lp.width = w;
+            obdBar.setLayoutParams(lp);
+        }
+        obdBar.setVisibility(obdBarOn() && room && obdBar.count() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /** X (en «top») de la esquina izquierda de «v». */
+    private static float relX(View v, View top) {
+        float x = 0;
+        View c = v;
+        while (c != null && c != top) {
+            x += c.getLeft() + c.getTranslationX();
+            if (!(c.getParent() instanceof View)) break;
+            c = (View) c.getParent();
+        }
+        return x;
+    }
+
+    private static boolean shown(View v) { return v.getVisibility() == View.VISIBLE && v.getWidth() > 0; }
+
+    /** Hasta dónde llega lo que se ve de «v» (el texto, no la caja, en los textos de ancho fijo). Sin nada: 0. */
+    private static float contentRight(View v, View top) {
+        if (!shown(v)) return 0;
+        if (v instanceof ViewGroup && ((ViewGroup) v).getChildCount() > 0) {
+            float r = 0;
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) r = Math.max(r, contentRight(g.getChildAt(i), top));
+            return r;
+        }
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            android.text.Layout l = t.getLayout();
+            if (l != null && t.getText().length() > 0) {
+                float w = 0;
+                for (int i = 0; i < l.getLineCount(); i++) w = Math.max(w, l.getLineRight(i));
+                return relX(v, top) + t.getTotalPaddingLeft() + w;
+            }
+            if (t.getText().length() == 0) return 0;
+        }
+        return relX(v, top) + v.getWidth();
+    }
+
+    /** Dónde empieza lo que se ve de «v». Sin nada: el ancho de «top». */
+    private static float contentLeft(View v, View top) {
+        float none = top.getWidth();
+        if (!shown(v)) return none;
+        if (v instanceof ViewGroup && ((ViewGroup) v).getChildCount() > 0) {
+            float l = none;
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) l = Math.min(l, contentLeft(g.getChildAt(i), top));
+            return l;
+        }
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            android.text.Layout l = t.getLayout();
+            if (l != null && t.getText().length() > 0) {
+                float x = Float.MAX_VALUE;
+                for (int i = 0; i < l.getLineCount(); i++) x = Math.min(x, l.getLineLeft(i));
+                return relX(v, top) + t.getTotalPaddingLeft() + x;
+            }
+            if (t.getText().length() == 0) return none;
+        }
+        return relX(v, top);
     }
 
     /** Guarda la ubicación para el amanecer/atardecer solo si cambió bastante (~25 km): no escribe a cada lectura. */
@@ -13389,6 +14038,14 @@ public class Main extends Activity {
         if (warnNow > 0)
             toggle(un, "Sonido de la alerta", "Un pitido al pasarla y cada 15 s mientras sigas por encima", prefs.getBoolean("speed_warn_sound", true),
                 new IntCb() { public void on(int i) { prefs.edit().putBoolean("speed_warn_sound", i == 1).apply(); showSettings(settingsCat); }});
+        if (warnNow > 0) {
+            int hs = prefs.getInt("speed_warn_hide", 0);
+            choice(un, "Quitar la alerta", "Se quita sola (y deja de pitar) tras este tiempo por encima; vuelve si bajas y la pasas otra vez",
+                new String[]{"No, mientras sigas por encima", "A los 30 s", "Al minuto"},
+                Math.max(0, java.util.Arrays.asList(30, 60).indexOf(hs) + 1), new IntCb() { public void on(int i) {
+                    prefs.edit().putInt("speed_warn_hide", WARN_HIDE_S[i]).apply(); showSettings(settingsCat);
+                }});
+        }
         // Equipo: marca de la pantalla. Automático detecta FYT (com.syu.ms); con FYT se ofrecen las luces y los datos del carro
         LinearLayout eq = section(body, "Equipo");
         final String[] hws = {"auto", "generic", "fyt"};
@@ -13599,6 +14256,12 @@ public class Main extends Activity {
             }});
         }
         r.addView(dots);
+        // 2.50 (#130): Cobalto también puede tomar el color de acento (apagado = el azul cobalto de siempre)
+        if (Prem.cob())
+            toggle(a, "Cobalto con tu color de acento", "El brillo, el vidrio de las tarjetas y la barra toman este color en vez del azul",
+                prefs.getBoolean("cobalto_accent", false), new IntCb() { public void on(int i) {
+                    prefs.edit().putBoolean("cobalto_accent", i == 1).apply(); applyAccent(); rebuild(); showSettings(settingsCat);
+                }});
         LinearLayout tx = section(body, "Texto");
         segmented(tx, "Tamaño de la letra", "Para leer mejor de lejos o que quepa más", new String[]{"S", "M", "L", "XL"}, prefs.getInt("font_size", 1), new IntCb() { public void on(int i) {
             prefs.edit().putInt("font_size", i).apply(); rebuild(); showSettings(settingsCat);
@@ -14092,6 +14755,17 @@ public class Main extends Activity {
                 askDarkTime("dark_end", 6 * 60, "Mapa claro desde");
             }});
         }
+        // 2.50 (#100): estilos propios (sin CARTO ni licencias); uno para el mapa claro y otro para el oscuro
+        choice(m, "Estilo del mapa de día", "Cuando el mapa está claro. Limpio: casi sin colores. Contraste: calles y nombres más marcados",
+            MapStyle.DAY_NAMES, MapStyle.index(MapStyle.day(prefs), MapStyle.DAY), new IntCb() { public void on(int i) {
+                prefs.edit().putInt("map_style_day", MapStyle.DAY[i]).apply();
+                applyThemeNow(); rebuild(); showSettings(settingsCat);
+            }});
+        choice(m, "Estilo del mapa de noche", "Cuando el mapa está oscuro. Medianoche: casi negro, sin brillos. Contraste: calles y nombres más marcados",
+            MapStyle.NIGHT_NAMES, MapStyle.index(MapStyle.night(prefs), MapStyle.NIGHT), new IntCb() { public void on(int i) {
+                prefs.edit().putInt("map_style_night", MapStyle.NIGHT[i]).apply();
+                applyThemeNow(); rebuild(); showSettings(settingsCat);
+            }});
         segmented(m, "Brillo del mapa", "Solo en modo oscuro", new String[]{"Bajo", "Medio", "Alto"}, prefs.getInt("map_bright", 1), new IntCb() { public void on(int i) {
             prefs.edit().putInt("map_bright", i).apply(); rebuild();
         }});
@@ -14125,6 +14799,12 @@ public class Main extends Activity {
                 prefs.getBoolean("map_file_backup", false), new IntCb() { public void on(int i) {
                     prefs.edit().putBoolean("map_file_backup", i == 1).apply(); LiveMapView.fileBackup = i == 1;
                     LiveMapView.redrawAll(); showSettings(settingsCat);
+                }});
+            // 2.50: PR #107 de small2cats, a prueba (apagado de fábrica): el Diagnóstico del mapa dice cuánto cuesta por cuadro
+            toggle(off, "Nombres siempre al derecho", "Calles, barrios y lugares se leen derechos al girar o inclinar el mapa. Si la pantalla va lenta, apágalo",
+                prefs.getBoolean("map_upright_names", false), new IntCb() { public void on(int i) {
+                    prefs.edit().putBoolean("map_upright_names", i == 1).apply(); LiveMapView.setScreenLabels(i == 1);
+                    showSettings(settingsCat);
                 }});
         }
         row(off, "Descargar un mapa", "Elige tu país: se descarga gratis de OpenStreetMap (mapsforge) y se usa sin internet", null,
@@ -14823,6 +15503,18 @@ public class Main extends Activity {
                 prefs.getBoolean("welcome_voice", true), new IntCb() { public void on(int i) {
                     prefs.edit().putBoolean("welcome_voice", i == 1).apply(); showSettings(settingsCat);
                 }});
+            // 2.50 (#118, zer0bytz): en algunas pantallas la voz no suena como música; como navegación va por otro canal
+            if (prefs.getBoolean("welcome_voice", true) && android.os.Build.VERSION.SDK_INT >= 21) {
+                String vs = Welcome.Voice.lastState;
+                String vsub = vs == null ? "Si el saludo no suena, prueba «Como la navegación» y toca «Ver la bienvenida»"
+                    : I18n.t("Última vez: {}").replace("{}", I18n.t(vs)
+                        + (Welcome.Voice.lastEndAt > Welcome.Voice.lastStartAt && Welcome.Voice.lastStartAt > 0
+                            ? " (" + Math.max(1, Math.round((Welcome.Voice.lastEndAt - Welcome.Voice.lastStartAt) / 1000f)) + " s)" : ""));
+                choice(hm, "Sonido del saludo", vsub, new String[]{"Como la música", "Como la navegación"},
+                    prefs.getInt("welcome_voice_route", 0) == 1 ? 1 : 0, new IntCb() { public void on(int i) {
+                        prefs.edit().putInt("welcome_voice_route", i).apply(); showSettings(settingsCat);
+                    }});
+            }
             row(hm, "Ver la bienvenida", prefs.getString("user_name", "").trim().length() == 0
                     ? "Para que te salude por tu nombre, escríbelo en Tu vehículo → Tu nombre" : null, null,
                 new Runnable() { public void run() { showWelcome(-1); } });
@@ -15107,6 +15799,7 @@ public class Main extends Activity {
         w.freezeAt = freeze;
         if (freeze < 0 && prefs.getBoolean("welcome_voice", true)) {
             try { if (welcomeVoice != null) welcomeVoice.shutdown(); } catch (Throwable ignored) { }
+            Welcome.Voice.route = prefs.getInt("welcome_voice_route", 0);   // 2.50 (#118)
             final Welcome.Voice v = new Welcome.Voice(this, g + ".", I18n.loc);
             welcomeVoice = v;
             w.voice = v;
@@ -17130,6 +17823,7 @@ public class Main extends Activity {
     static final String[][] OBD_PAGES = {
         {"obd", "Escáner OBD-II"}, {"obd_conn", "Conexión"}, {"obd_alerts", "Alertas"}, {"obd_codes", "Códigos de falla"},
         {"obd_live", "Datos en vivo"}, {"obd_ai", "Inteligencia artificial"}, {"obd_adv", "Avanzado"},
+        {"obd_bar", "Barra de arriba"},
     };
 
     private boolean obdOn() { return prefs.getBoolean("obd_on", false); }
@@ -17141,9 +17835,13 @@ public class Main extends Activity {
 
     /** Después de un cambio hecho en una ventana del escáner: redibuja Ajustes y el panel o la pestaña. */
     private void obdChanged() {
+        // 2.52: al encender o apagar el monitor, el botón y los datos de la barra de arriba aparecen o se van
+        if (builtObdOn != obdOn()) { rebuild(); return; }
         if (settingsView != null && settingsCat == C_VEHICLE) showSettings(C_VEHICLE);
         attachVehicle();
     }
+
+    private boolean builtObdOn;
 
     private boolean vehicleLeft() {
         String side = prefs.getString("obd_panel_side", "auto");
@@ -17248,7 +17946,7 @@ public class Main extends Activity {
     private String obdLiveValue(String key) {
         if ("status".equals(key)) return obdStateText();
         Obd.Sensor x = ObdDialogs.sensorOf(key);
-        return x == null ? null : x.has() ? x.text() + " " + x.unit : "—";
+        return x == null ? null : x.full();
     }
 
     /** Fila cuyo valor se actualiza solo (estado o un dato del motor). */
@@ -17260,6 +17958,93 @@ public class Main extends Activity {
 
     private Runnable obdGo(final String sub) {
         return new Runnable() { public void run() { settingsSub = sub; showSettings(C_VEHICLE); } };
+    }
+
+    static final String[] OBD_UNITS = {"auto", "metric", "us", "uk"};
+
+    private String obdUnitsName() {
+        int i = Math.max(0, java.util.Arrays.asList(OBD_UNITS).indexOf(prefs.getString("obd_units", "auto")));
+        return I18n.t(new String[]{"Automáticas", "Métricas", "EE. UU.", "Reino Unido"}[i]);
+    }
+
+    /** 2.52 (#115): unidades del escáner (se guarda todo en métricas; solo cambia cómo se ve). */
+    private void pickObdUnits() {
+        Units.load(prefs);
+        String[] o = {
+            I18n.t("Automáticas: como el resto de StradaOS") + " (" + Units.summaryFor(prefs, "auto") + ")",
+            I18n.t("Métricas") + " (" + Units.summaryFor(prefs, "metric") + ")",
+            I18n.t("EE. UU.") + " (" + Units.summaryFor(prefs, "us") + ")",
+            I18n.t("Reino Unido") + " (" + Units.summaryFor(prefs, "uk") + ")"};
+        int sel = Math.max(0, java.util.Arrays.asList(OBD_UNITS).indexOf(prefs.getString("obd_units", "auto")));
+        new TB(this, dlg()).raw().setTitle(I18n.t("Unidades"))
+            .setSingleChoiceItems(o, sel, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+                dd.dismiss();
+                prefs.edit().putString("obd_units", OBD_UNITS[w]).apply();
+                Units.load(prefs);
+                showObdBar();
+                if (vpanel != null) vpanel.onObd();
+                showSettings(C_VEHICLE);
+            }}).show();
+    }
+
+    /** Ajustes → Tu vehículo → Escáner OBD-II → Barra de arriba (2.52, #105). */
+    private void obdBarPage(LinearLayout body) {
+        LinearLayout pv = section(body, "Vista previa");
+        ObdBar prev = new ObdBar(this, s);
+        prev.setColors(TEXT, MUTED);
+        pv.addView(prev, new LinearLayout.LayoutParams(-1, (int) (52 * s)));
+        if (!Obd.running() || Obd.status != Obd.LIVE)
+            noteLine(pv, Obd.running() ? "Esperando datos del escáner" : "Conecta el escáner para ver los datos");
+        LinearLayout bs = section(body, "Barra de arriba");
+        toggle(bs, "Datos del motor arriba", "En la barra de arriba de cualquier tema. Tócalos para abrir el panel del vehículo",
+            prefs.getBoolean("obd_bar", false), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("obd_bar", i == 1).apply(); obdBarChanged(); showSettings(C_VEHICLE); }});
+        toggle(bs, "Botón en la barra", "Al lado del Wi-Fi: tócalo para mostrar u ocultar los datos; sostenlo para venir aquí",
+            prefs.getBoolean("obd_bar_btn", true), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("obd_bar_btn", i == 1).apply(); rebuild(); }});
+        final List<String> ch = ObdBar.chosen(prefs);
+        LinearLayout ds = section(body, "Datos (hasta 4)");
+        for (final String key : ObdBar.KEYS) {
+            final int at = ch.indexOf(key);
+            String now = ObdBar.value(key);
+            String sub = (at >= 0 ? I18n.t("Lugar {}").replace("{}", String.valueOf(at + 1)) : "")
+                + (!"—".equals(now) ? (at >= 0 ? " · " : "") + now + " " + ObdBar.unitOf(key) : "");
+            String full = at < 0 && ch.size() >= ObdBar.MAX ? I18n.t("Ya hay {}: quita uno para elegir este").replace("{}", String.valueOf(ObdBar.MAX)) : null;
+            rowIcToggle(ds, ObdBar.icon(key), ObdBar.label(key), sub, at >= 0, full, new IntCb() { public void on(int i) {
+                List<String> cur = ObdBar.chosen(prefs);
+                if (i == 1 && !cur.contains(key)) cur.add(key);
+                if (i == 0) cur.remove(key);
+                prefs.edit().putString("obd_bar_items", android.text.TextUtils.join(",", cur)).apply();
+                showObdBar();
+                showSettings(C_VEHICLE);
+            }});
+        }
+        noteLine(ds, "Se muestran en el orden en que los eliges. Si en tu pantalla no caben todos juntos, se turnan cada pocos segundos");
+        LinearLayout av = section(body, "Consumo promedio");
+        double km = Obd.tripKm();
+        String dist = Units.miles ? String.format(I18n.num, "%.1f mi", km / Units.MI) : String.format(I18n.num, "%.1f km", km);
+        row(av, "Reiniciar el consumo promedio", "También vuelve a cero solo al encender el auto si estuvo apagado más de 30 minutos",
+            Obd.AVG.full() + " · " + dist, new Runnable() { public void run() {
+                Obd.tripReset(Main.this); toast("Consumo promedio en cero"); showSettings(C_VEHICLE); }});
+        LinearLayout un = section(body, "Unidades");
+        row(un, "Unidades", Units.summary(), obdUnitsName(), new Runnable() { public void run() { pickObdUnits(); } });
+    }
+
+    /** Una nota suave al final de una tarjeta de Ajustes. */
+    private void noteLine(LinearLayout card, String text) {
+        TextView t = tv(text, 12, MUTED, false);
+        t.setSingleLine(false);
+        t.setPadding(0, (int) (8 * s), 0, (int) (10 * s));
+        card.addView(t, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** Fila con ícono a la izquierda e interruptor (los datos de la barra). */
+    private void rowIcToggle(LinearLayout card, String ic, String title, String sub, boolean on, String dimWhy, IntCb cb) {
+        int before = 0;
+        for (int i = 0; i < card.getChildCount(); i++) if (card.getChildAt(i) instanceof LinearLayout) before++;
+        toggle(card, title, sub, on, cb);
+        dimLast(card, dimWhy);          // antes del ícono: dimLast pone el motivo debajo del título (el primer hijo de la fila)
+        addIcon(card, before, ic);
     }
 
     private void settingsBack() {
@@ -17321,10 +18106,17 @@ public class Main extends Activity {
             row(dg, "Códigos de falla", "Qué significan y qué hacer; borrarlos con el motor apagado",
                 nc == 0 ? I18n.t(Obd.lastDtcCheck > 0 ? "Ninguno" : "—") : String.valueOf(nc), obdGo("obd_codes"));
             row(dg, "Datos en vivo", "Cada dato que entrega tu auto, con gráficos", null, obdGo("obd_live"));
+            // 2.52 (#105, #115): los datos en la barra de arriba y las unidades
+            LinearLayout pa = section(body, "En pantalla");
+            rowIc(pa, "speed", "Barra de arriba", "Hasta 4 datos del motor en vivo arriba, en cualquier tema",
+                obdBarOn() ? I18n.t("Encendida") + " · " + ObdBar.chosen(prefs).size() : I18n.t("Apagada"), obdGo("obd_bar"));
+            row(pa, "Unidades", "Para los datos del escáner, los gráficos y las alertas", obdUnitsName(), new Runnable() { public void run() { pickObdUnits(); } });
             LinearLayout mo = section(body, "Más");
             row(mo, "Inteligencia artificial", "Opcional: explica los códigos para tu auto en particular",
                 I18n.t(DtcInfo.aiReady(this) ? "Configurada" : "Sin configurar"), obdGo("obd_ai"));
             row(mo, "Avanzado", "Motor, protocolo, panel y escaneo completo", null, obdGo("obd_adv"));
+        } else if ("obd_bar".equals(sub)) {
+            obdBarPage(body);
         } else if ("obd_conn".equals(sub)) {
             LinearLayout c = section(body, "Escáner");
             row(c, "Escáner", "Bluetooth emparejado, Wi-Fi (IP y puerto), cable USB o un auto simulado para probar", ObdDialogs.deviceName(this),
@@ -17399,7 +18191,7 @@ public class Main extends Activity {
             for (final Obd.Sensor x : Obd.ALL) {
                 if (!x.has()) continue;
                 n++;
-                liveRow(c, I18n.t(x.label) + (x.pid == -2 ? " (" + I18n.t("calculado") + ")" : ""), null, x.key,
+                liveRow(c, I18n.t(x.label) + (x.calc() ? " (" + I18n.t("calculado") + ")" : ""), null, x.key,
                     new Runnable() { public void run() { openObdChart(x.key); } });
             }
             if (n == 0) row(c, Obd.status == Obd.LIVE ? "Esperando datos" : "Conecta el escáner para ver los datos", null, null, null);
@@ -17439,6 +18231,16 @@ public class Main extends Activity {
                     : "Más rápido. Apágalo si tu escáner se desconecta a cada rato",
                 prefs.getBoolean("obd_multi", true) && !multiBad, new IntCb() { public void on(int i) {
                     prefs.edit().putBoolean("obd_multi", i == 1).remove("obd_multi_bad").apply();
+                    d.reconnect(); }});
+            // 2.52 (#137): escáneres Wi-Fi que se cortan al reiniciarlos con ATZ; se detecta solo y se puede cambiar a mano
+            final String addrNow = prefs.getString("obd_addr", "demo");
+            final boolean noReset = addrNow.equals(prefs.getString("obd_noreset", ""));
+            toggle(m, "Reiniciar el escáner al conectar", noReset
+                    ? "Tu escáner se desconectaba al reiniciarlo: StradaOS se conecta sin reiniciarlo. Actívalo para volver a probar"
+                    : "Lo normal. Apágalo si tu escáner se conecta y se desconecta sin parar",
+                !noReset, new IntCb() { public void on(int i) {
+                    if (i == 1) prefs.edit().remove("obd_noreset").apply();
+                    else prefs.edit().putString("obd_noreset", addrNow).apply();
                     d.reconnect(); }});
             LinearLayout ve = section(body, "Velocímetro");
             toggle(ve, "Usar la velocidad del escáner", "Con el escáner conectado, el inicio muestra la velocidad del carro en vez de la del GPS: más exacta y sin retraso",
